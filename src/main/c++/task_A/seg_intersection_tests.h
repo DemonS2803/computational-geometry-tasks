@@ -8,7 +8,7 @@ using namespace std;
 // На сервере используется настоящая версия из /usr/include/seg_intersection_tests.h
 
 vector < double > genTest(int testId) {
-    assert(testId >= 1 && testId <= 10);
+    assert(testId >= 1 && testId <= 11);
 
     // 3 test cases per testId
     // Each test case: 2 segments, 4 points = 8 doubles
@@ -83,6 +83,12 @@ vector < double > genTest(int testId) {
                 0, 2,   4, 2,   2, 0,   2, 4,
                 1, 0,   3, 0,   2, -1,  2, 1,
                 0, 0,   2, 2,   1, 0,   1, 2
+            };
+        case 11:
+            return {
+                0, 2,    2, 1,  1, 0,    2, 2,
+                1, 3,    3, 3,  2, 3,    2, 4,
+                3, 0,    4, 0,  3, 2,    4, 1
             };
     }
     return {};
