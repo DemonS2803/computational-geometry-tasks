@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Monotone Chain (Andrew) — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .status { font-size: 0.9rem; padding: 0.5rem; background: #0f172a; border-radius: 6px; max-width: 700px; width: 100%; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Monotone Chain (Andrew's algorithm)</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Лексикографическая сортировка + построение верхней и нижней цепей. O(n log n) с минимумом вызовов orient.</p>
+        <div class="controls">
+            <button id="randomBtn">🎲 Случайные</button>
+            <button id="startBtn">▶ Старт</button>
+            <button id="stepBtn">⏭ Шаг</button>
+        </div>
+        <canvas id="canvas" width="700" height="450"></canvas>
+        <div class="status" id="status">Нажмите «Старт» для запуска</div>
+        <div class="info">
+            <div>Вызовов orient: <span class="formula" id="orientCalls">0</span></div>
+            <hr style="border-color:#334155;margin:0.5rem 0;">
+            <div style="font-size:0.85rem;">
+                <b>Алгоритм:</b> 1) Сортируем по (x, y). 2) Строим нижнюю цепь слева направо.
+                3) Строим верхнюю цепь справа налево. 4) Объединяем.
+                <br><b>Преимущество:</b> Только O(n) вызовов orient (вместо O(n²) у Graham scan на каждом шаге).
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+
+    let points = [];
+    let sorted = [];
+    let lower = [], upper = [];
+    let steps = [];
+    let currentStep = 0;
+    let running = false;
+    let orientCalls = 0;
+
+    function cross(o, a, b) { return (a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x); }
+
+    function dist2(a, b) { return (a.x-b.x)**2+(a.y-b.y)**2; }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX - r.left) * W / r.width, y: (c.clientY - r.top) * H / r.height };
+    }
+
+    let dragging = null;
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); for (let i = 0; i < points.length; i++) { if ((p.x-points[i].x)**2+(p.y-points[i].y)**2 < 400) { dragging = i; break; } } });
+    canvas.addEventListener('mousemove', e => { if (dragging === null) return; const p = getPos(e); points[dragging].x = Math.max(20, Math.min(W-20, p.x)); points[dragging].y = Math.max(20, Math.min(H-20, p.y)); draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+
+    function init() {
+        points = [];
+        for (let i = 0; i < 20; i++) points.push({ x: 40+Math.random()*(W-80), y: 40+Math.random()*(H-80), name: String.fromCharCode(65+i) });
+        resetState();
+    }
+
+    function resetState() {
+        sorted = []; lower = []; upper = []; steps = []; currentStep = 0; orientCalls = 0;
+        running = false;
+    }
+
+    function generateSteps(pts) {
+        const s = [];
+        // Sort
+        sorted = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
+        s.push({ type: 'sorted', desc: 'Сортировка по (x, y)' });
+
+        // Lower hull
+        lower = [];
+        for (let i = 0; i < sorted.length; i++) {
+            const p = sorted[i];
+            while (lower.length >= 2 && cross(lower[lower.length-2], lower[lower.length-1], p) <= 0) {
+                const popped = lower.pop();
+                orientCalls++;
+                s.push({ type: 'pop', popped, chain: [...lower], dir: 'lower', desc: `Нижняя: удаляем ${popped.name}` });
+            }
+            lower.push(p);
+            orientCalls++;
+            s.push({ type: 'push', pushed: p, chain: [...lower], dir: 'lower', desc: `Нижняя: добавляем ${p.name}` });
+        }
+
+        // Upper hull
+        upper = [];
+        for (let i = sorted.length - 1; i >= 0; i--) {
+            const p = sorted[i];
+            while (upper.length >= 2 && cross(upper[upper.length-2], upper[upper.length-1], p) <= 0) {
+                const popped = upper.pop();
+                orientCalls++;
+                s.push({ type: 'pop', popped, chain: [...upper], dir: 'upper', desc: `Верхняя: удаляем ${popped.name}` });
+            }
+            upper.push(p);
+            orientCalls++;
+            s.push({ type: 'push', pushed: p, chain: [...upper], dir: 'upper', desc: `Верхняя: добавляем ${p.name}` });
+        }
+
+        s.push({ type: 'done', desc: `Готово! ${lower.length + upper.length - 2} вершин на оболочке` });
+        return s;
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        // Draw hull
+        if (currentStep > 0 && steps[currentStep-1] && steps[currentStep-1].type === 'done') {
+            // Full hull
+            const hull = [...lower.slice(0, -1), ...upper.slice(0, -1)];
+            if (hull.length >= 3) {
+                ctx.beginPath();
+                ctx.moveTo(hull[0].x, hull[0].y);
+                for (let i = 1; i < hull.length; i++) ctx.lineTo(hull[i].x, hull[i].y);
+                ctx.closePath();
+                ctx.fillStyle = 'rgba(52,211,153,0.1)'; ctx.fill();
+                ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.5; ctx.stroke();
+            }
+        } else if (currentStep > 0) {
+            // Current chain
+            const step = steps[currentStep-1];
+            if (step.chain) {
+                ctx.beginPath();
+                ctx.moveTo(step.chain[0].x, step.chain[0].y);
+                for (let i = 1; i < step.chain.length; i++) ctx.lineTo(step.chain[i].x, step.chain[i].y);
+                const color = step.dir === 'lower' ? '#34d399' : '#f472b6';
+                ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+            }
+        }
+
+        // Points
+        for (const p of points) {
+            let onChain = false;
+            if (currentStep > 0) {
+                const step = steps[currentStep-1];
+                if (step.chain && step.chain.includes(p)) onChain = true;
+            }
+
+            let color = '#60a5fa', radius = 6;
+            if (onChain) { color = step.dir === 'lower' ? '#34d399' : '#f472b6'; radius = 7; }
+            ctx.beginPath(); ctx.arc(p.x, p.y, radius, 0, Math.PI*2);
+            ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui';
+            ctx.fillText(p.name, p.x + 10, p.y - 4);
+        }
+
+        document.getElementById('orientCalls').textContent = orientCalls;
+        if (currentStep > 0 && currentStep <= steps.length) {
+            document.getElementById('status').textContent = steps[currentStep-1].desc;
+        } else {
+            document.getElementById('status').textContent = 'Нажмите «Старт» для запуска';
+        }
+    }
+
+    document.getElementById('randomBtn').onclick = () => { init(); draw(); };
+
+    document.getElementById('startBtn').onclick = () => {
+        if (running) { running = false; document.getElementById('startBtn').textContent = '▶ Старт'; return; }
+        if (points.length < 3) init();
+        resetState();
+        steps = generateSteps(points);
+        running = true;
+        document.getElementById('startBtn').textContent = '⏸ Пауза';
+        animate();
+    };
+
+    document.getElementById('stepBtn').onclick = () => {
+        running = false;
+        document.getElementById('startBtn').textContent = '▶ Старт';
+        if (currentStep < steps.length) { currentStep++; draw(); }
+    };
+
+    function animate() {
+        if (!running) return;
+        if (currentStep < steps.length) {
+            currentStep++; draw();
+            setTimeout(() => requestAnimationFrame(animate), 300);
+        } else { running = false; document.getElementById('startBtn').textContent = '▶ Старт'; }
+    }
+
+    init();
+    draw();
+    </script>
+</body>
+</html>

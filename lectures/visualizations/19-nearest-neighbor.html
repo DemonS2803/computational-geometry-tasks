@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Поиск ближайшей точки — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .stats { font-size: 0.85rem; color: #94a3b8; max-width: 700px; width: 100%; display: flex; gap: 1rem; flex-wrap: wrap; }
+        .stats span { background: #0f172a; padding: 4px 10px; border-radius: 4px; }
+        .status { font-size: 0.85rem; color: #fbbf24; text-align: center; }
+        .legend { display: flex; gap: 1rem; flex-wrap: wrap; max-width: 700px; }
+        .legend-item { display: flex; align-items: center; gap: 0.3rem; font-size: 0.8rem; }
+        .legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+        .legend-line { width: 20px; height: 3px; border-radius: 1px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Поиск ближайшей точки (KNN)</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Кликайте по холсту, чтобы найти ближайшую точку. Branch-and-bound через K-d дерево.</p>
+        <div class="controls">
+            <button id="randomBtn">🎲 20 точек</button>
+            <button id="clearBtn">🗑 Очистить след</button>
+        </div>
+        <div class="legend">
+            <div class="legend-item"><div class="legend-dot" style="background:#f87171;"></div> Запрос</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#fbbf24;"></div> Ближайшая</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#60a5fa;"></div> Точка</div>
+            <div class="legend-item"><div class="legend-line" style="background:#34d399;"></div> Расстояние</div>
+        </div>
+        <canvas id="canvas" width="700" height="420"></canvas>
+        <div class="stats">
+            <span>Точек: <b id="totalPts">0</b></span>
+            <span>Ближайшая: <b id="nearestPt">—</b></span>
+            <span>Расстояние: <b id="distVal">—</b></span>
+            <span>Посещено узлов: <b id="visited">0</b></span>
+        </div>
+        <div class="status" id="status">Кликните по холсту для поиска ближайшей точки</div>
+        <div class="info">
+            <div style="font-size:0.85rem;">
+                <b>K-d tree nearest neighbor:</b> спускаемся к листу, содержащему точку запроса, затем поднимаемся.
+                <br><b>Branch-and-bound:</b> если минимальное расстояние до поддерева > текущего лучшего, отбрасываем ветвь.
+            </div>
+            <hr style="border-color:#334155;margin:0.5rem 0;">
+            <div style="font-size:0.85rem;">
+                Среднее время: <span class="formula">O(log n)</span>, худший случай: <span class="formula">O(n)</span>
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+
+    let points = [];
+    let kdTree = null;
+    let queryPoint = null;
+    let nearestPoint = null;
+    let bestDist = Infinity;
+    let visitedNodes = 0;
+    let searchHistory = [];
+    let dragging = null;
+
+    function dist2(a, b) { return (a.x-b.x)**2 + (a.y-b.y)**2; }
+    function dist(a, b) { return Math.sqrt(dist2(a, b)); }
+
+    class KDNode {
+        constructor(point, axis, left, right) {
+            this.point = point;
+            this.axis = axis;
+            this.left = left;
+            this.right = right;
+            this.minX = point.x; this.maxX = point.x;
+            this.minY = point.y; this.maxY = point.y;
+        }
+    }
+
+    function buildKDTree(pts, depth = 0) {
+        if (pts.length === 0) return null;
+        if (pts.length === 1) return new KDNode(pts[0], depth % 2, null, null);
+        const axis = depth % 2;
+        const sorted = [...pts].sort((a, b) => axis === 0 ? a.x - b.x : a.y - b.y);
+        const mid = Math.floor(sorted.length / 2);
+        const point = sorted[mid];
+        const left = buildKDTree(sorted.slice(0, mid), depth + 1);
+        const right = buildKDTree(sorted.slice(mid + 1), depth + 1);
+        const node = new KDNode(point, axis, left, right);
+        if (left) { node.minX = Math.min(node.minX, left.minX); node.maxX = Math.max(node.maxX, left.maxX);
+            node.minY = Math.min(node.minY, left.minY); node.maxY = Math.max(node.maxY, left.maxY); }
+        if (right) { node.minX = Math.min(node.minX, right.minX); node.maxX = Math.max(node.maxX, right.maxX);
+            node.minY = Math.min(node.minY, right.minY); node.maxY = Math.max(node.maxY, right.maxY); }
+        return node;
+    }
+
+    // Distance from point to bounding box (squared)
+    function distToBox(px, py, node) {
+        if (px < node.minX) return (node.minX - px) ** 2;
+        if (px > node.maxX) return (px - node.maxX) ** 2;
+        if (py < node.minY) return (node.minY - py) ** 2;
+        if (py > node.maxY) return (py - node.maxY) ** 2;
+        return 0;
+    }
+
+    // Nearest neighbor search with branch-and-bound
+    function findNearest(node, px, py, bestDist2) {
+        if (!node) return null;
+        visitedNodes++;
+        searchHistory.push({ node, dist: dist2(node.point, { x: px, y: py }) });
+
+        let best = node.point;
+        let bestD2 = dist2(node.point, { x: px, y: py });
+
+        if (bestD2 < bestDist2) {
+            bestDist2 = bestD2;
+            best = node.point;
+        }
+
+        // Determine which side to search first
+        const axis = node.axis;
+        const coord = axis === 0 ? px : py;
+        const nodeCoord = axis === 0 ? node.point.x : node.point.y;
+        const first = coord < nodeCoord ? node.left : node.right;
+        const second = coord < nodeCoord ? node.right : node.left;
+
+        // Search closer subtree first
+        if (first) {
+            const d1 = distToBox(px, py, first);
+            if (d1 < bestDist2) {
+                const [b, d] = findNearest(first, px, py, bestDist2);
+                if (d < bestDist2) { best = b; bestDist2 = d; }
+            }
+        }
+
+        // Search farther subtree if needed
+        if (second) {
+            const d2 = distToBox(px, py, second);
+            if (d2 < bestDist2) {
+                const [b, d] = findNearest(second, px, py, bestDist2);
+                if (d < bestDist2) { best = b; bestDist2 = d; }
+            }
+        }
+
+        return [best, bestDist2];
+    }
+
+    function toCanvas(p) {
+        return { x: 40 + (p.x / 1000) * (W - 80), y: H - 40 - (p.y / 1000) * (H - 80) };
+    }
+
+    function toData(cx, cy) {
+        return { x: (cx - 40) / (W - 80) * 1000, y: (H - 40 - cy) / (H - 80) * 1000 };
+    }
+
+    canvas.addEventListener('mousedown', e => {
+        const p = getPos(e);
+        for (let i = 0; i < points.length; i++) {
+            const c = toCanvas(points[i]);
+            if ((p.x-c.x)**2+(p.y-c.y)**2 < 400) { dragging = i; return; }
+        }
+        // Query
+        const dp = toData(p.x, p.y);
+        queryPoint = dp;
+        visitedNodes = 0;
+        searchHistory = [];
+        const [nearest, d2] = findNearest(kdTree, dp.x, dp.y, Infinity);
+        nearestPoint = nearest;
+        bestDist = Math.sqrt(d2);
+        draw();
+    });
+
+    canvas.addEventListener('mousemove', e => {
+        if (dragging === null) return;
+        const p = getPos(e);
+        points[dragging].x = Math.max(0, Math.min(1000, ((p.x-40)/(W-80))*1000));
+        points[dragging].y = Math.max(0, Math.min(1000, ((H-40-p.y)/(H-80))*1000));
+        kdTree = buildKDTree(points);
+        if (queryPoint) draw();
+    });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX-r.left)*W/r.width, y: (c.clientY-r.top)*H/r.height };
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+
+        // Grid
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 40; x < W - 40; x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+        for (let y = 40; y < H - 40; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+        // Draw search history
+        for (const s of searchHistory) {
+            const c = toCanvas(s.node.point);
+            const alpha = Math.min(0.15, s.dist / (bestDist * 100));
+            ctx.beginPath(); ctx.arc(c.x, c.y, 4, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(96, 165, 250, ${alpha})`; ctx.fill();
+        }
+
+        // Draw distance line
+        if (queryPoint && nearestPoint) {
+            const cq = toCanvas(queryPoint);
+            const cn = toCanvas(nearestPoint);
+            ctx.beginPath(); ctx.moveTo(cq.x, cq.y); ctx.lineTo(cn.x, cn.y);
+            ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2; ctx.stroke();
+
+            // Midpoint label
+            const mx = (cq.x + cn.x) / 2, my = (cq.y + cn.y) / 2;
+            ctx.fillStyle = '#34d399'; ctx.font = 'bold 10px system-ui';
+            ctx.fillText(bestDist.toFixed(1), mx + 8, my - 5);
+        }
+
+        // Draw query point
+        if (queryPoint) {
+            const cq = toCanvas(queryPoint);
+            ctx.beginPath(); ctx.arc(cq.x, cq.y, 8, 0, Math.PI * 2);
+            ctx.fillStyle = '#f87171'; ctx.fill();
+            ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+
+            // Pulse ring
+            ctx.beginPath(); ctx.arc(cq.x, cq.y, 14, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(248,113,113,0.3)'; ctx.lineWidth = 1; ctx.stroke();
+        }
+
+        // Draw points
+        for (const p of points) {
+            const c = toCanvas(p);
+            const isNearest = nearestPoint && p === nearestPoint;
+            ctx.beginPath(); ctx.arc(c.x, c.y, isNearest ? 8 : 5, 0, Math.PI * 2);
+            ctx.fillStyle = isNearest ? '#fbbf24' : '#60a5fa'; ctx.fill();
+            ctx.strokeStyle = isNearest ? '#f59e0b' : '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+        }
+
+        // Stats
+        document.getElementById('totalPts').textContent = points.length;
+        document.getElementById('visited').textContent = visitedNodes;
+        if (nearestPoint) {
+            document.getElementById('nearestPt').textContent = `(${nearestPoint.x.toFixed(0)}, ${nearestPoint.y.toFixed(0)})`;
+            document.getElementById('distVal').textContent = bestDist.toFixed(2);
+        } else {
+            document.getElementById('nearestPt').textContent = '—';
+            document.getElementById('distVal').textContent = '—';
+        }
+
+        const status = document.getElementById('status');
+        if (queryPoint) {
+            status.textContent = `Ближайшая точка: (${nearestPoint.x.toFixed(0)}, ${nearestPoint.y.toFixed(0)}), расстояние = ${bestDist.toFixed(2)}`;
+        }
+    }
+
+    document.getElementById('randomBtn').onclick = () => {
+        points = [];
+        for (let i = 0; i < 20; i++) {
+            points.push({ x: Math.floor(Math.random() * 900 + 50), y: Math.floor(Math.random() * 900 + 50) });
+        }
+        kdTree = buildKDTree(points);
+        queryPoint = null; nearestPoint = null; bestDist = Infinity;
+        searchHistory = [];
+        draw();
+    };
+
+    document.getElementById('clearBtn').onclick = () => {
+        queryPoint = null; nearestPoint = null; bestDist = Infinity;
+        searchHistory = [];
+        draw();
+    };
+
+    // Initialize
+    points = [];
+    for (let i = 0; i < 20; i++) {
+        points.push({ x: Math.floor(Math.random() * 900 + 50), y: Math.floor(Math.random() * 900 + 50) });
+    }
+    kdTree = buildKDTree(points);
+    draw();
+    </script>
+</body>
+</html>

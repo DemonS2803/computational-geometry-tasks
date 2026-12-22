@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Алгоритм Чена — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .status { font-size: 0.9rem; padding: 0.5rem; background: #0f172a; border-radius: 6px; max-width: 700px; width: 100%; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Алгоритм Чена O(n log h)</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Группировка точек + итеративное угадывание размера оболочки. Супер-возрастающая последовательность m_i = 2^(2^i).</p>
+        <div class="controls">
+            <button id="randomBtn">🎲 30 точек</button>
+            <button id="startBtn">▶ Старт</button>
+        </div>
+        <canvas id="canvas" width="700" height="450"></canvas>
+        <div class="status" id="status">Нажмите «Старт» для запуска</div>
+        <div class="info">
+            <div>Групп: <span class="formula" id="groupCount">0</span> &nbsp;|&nbsp; Итерация: <span class="formula" id="iterCount">0</span></div>
+            <hr style="border-color:#334155;margin:0.5rem 0;">
+            <div style="font-size:0.85rem;">
+                <b>Фаза 1:</b> Разбиваем точки на группы G_i размера m_i = 2^(2^i).
+                Строим CH каждой группы (O(1) для малых групп).
+                <br><b>Фаза 2:</b> Итеративно угадываем h. На итерации i: проверяем, 
+                может ли CH быть построен за O(m_i) из вершин групп G_0...G_i.
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const cx = W/2, cy = H/2;
+
+    let points = [];
+    let groups = [];
+    let superIncreasing = [1, 2, 4, 16, 65536]; // m_i = 2^(2^i)
+    let running = false;
+    let currentGroup = 0;
+    let animId = null;
+    let dragging = null;
+
+    function cross(o, a, b) { return (a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x); }
+
+    function computeHull(pts) {
+        if (pts.length < 3) return [...pts];
+        const sorted = [...pts].sort((a,b) => a.x-b.x || a.y-b.y);
+        const lower = [];
+        for (const p of sorted) {
+            while (lower.length >= 2 && cross(lower[lower.length-2], lower[lower.length-1], p) <= 0) lower.pop();
+            lower.push(p);
+        }
+        const upper = [];
+        for (let i = sorted.length-1; i >= 0; i--) {
+            const p = sorted[i];
+            while (upper.length >= 2 && cross(upper[upper.length-2], upper[upper.length-1], p) <= 0) upper.pop();
+            upper.push(p);
+        }
+        return [...lower.slice(0,-1), ...upper.slice(0,-1)];
+    }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX-r.left)*W/r.width, y: (c.clientY-r.top)*H/r.height };
+    }
+
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); for (let i = 0; i < points.length; i++) { if ((p.x-points[i].x)**2+(p.y-points[i].y)**2 < 400) { dragging = i; break; } } });
+    canvas.addEventListener('mousemove', e => { if (dragging === null) return; const p = getPos(e); points[dragging].x = Math.max(20,Math.min(W-20,p.x)); points[dragging].y = Math.max(20,Math.min(H-20,p.y)); draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+
+    function init() {
+        points = [];
+        groups = [];
+        for (let i = 0; i < 30; i++) points.push({ x: 50+Math.random()*(W-100), y: 50+Math.random()*(H-100) });
+        // Group points: G_0 has 1, G_1 has 2, G_2 has 4, G_3 has 16...
+        let idx = 0;
+        for (let i = 0; i < superIncreasing.length; i++) {
+            const size = Math.min(superIncreasing[i], points.length - idx);
+            if (size <= 0) break;
+            const group = points.slice(idx, idx + size);
+            groups.push({ points: group, hull: computeHull(group), name: `G${i}`, size });
+            idx += size;
+        }
+        currentGroup = 0;
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        // Draw all groups
+        const colors = ['#60a5fa', '#34d399', '#f472b6', '#a78bfa', '#fbbf24'];
+        for (let g = 0; g < groups.length; g++) {
+            const grp = groups[g];
+            const color = colors[g % colors.length];
+            const isCurrent = g === currentGroup;
+
+            // Draw group points
+            for (const p of grp.points) {
+                ctx.beginPath(); ctx.arc(p.x, p.y, isCurrent ? 7 : 5, 0, Math.PI*2);
+                ctx.fillStyle = isCurrent ? color : '#60a5fa'; ctx.fill();
+                ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            }
+
+            // Draw group hull
+            if (grp.hull.length >= 3) {
+                ctx.beginPath();
+                ctx.moveTo(grp.hull[0].x, grp.hull[0].y);
+                for (let i = 1; i < grp.hull.length; i++) ctx.lineTo(grp.hull[i].x, grp.hull[i].y);
+                ctx.closePath();
+                ctx.fillStyle = isCurrent ? 'rgba(251,191,36,0.08)' : 'rgba(96,165,250,0.05)';
+                ctx.fill();
+                ctx.strokeStyle = isCurrent ? '#fbbf24' : 'rgba(96,165,250,0.4)';
+                ctx.lineWidth = isCurrent ? 2 : 1; ctx.stroke();
+            }
+        }
+
+        // Draw merged hull (accumulated)
+        if (currentGroup > 0) {
+            const allHullPts = [];
+            for (let g = 0; g < currentGroup; g++) {
+                allHullPts.push(...groups[g].hull);
+            }
+            if (allHullPts.length >= 3) {
+                const mergedHull = computeHull(allHullPts);
+                ctx.beginPath();
+                ctx.moveTo(mergedHull[0].x, mergedHull[0].y);
+                for (let i = 1; i < mergedHull.length; i++) ctx.lineTo(mergedHull[i].x, mergedHull[i].y);
+                ctx.closePath();
+                ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.5; ctx.stroke();
+                ctx.fillStyle = 'rgba(52,211,153,0.1)'; ctx.fill();
+            }
+        }
+
+        // Labels
+        const colors2 = ['#60a5fa', '#34d399', '#f472b6', '#a78bfa'];
+        for (let g = 0; g < groups.length; g++) {
+            if (groups[g].points.length > 0) {
+                const p = groups[g].points[0];
+                ctx.fillStyle = colors2[g % colors2.length]; ctx.font = 'bold 10px system-ui';
+                ctx.fillText(`G${g}(n=${groups[g].size})`, p.x + 10, p.y - 5);
+            }
+        }
+
+        document.getElementById('groupCount').textContent = groups.length;
+        document.getElementById('iterCount').textContent = currentGroup + 1;
+        document.getElementById('status').textContent = `Обработка группы G${currentGroup} (размер ${groups[currentGroup]?.size || 0})`;
+    }
+
+    function animate() {
+        if (!running) return;
+        if (currentGroup < groups.length) {
+            draw();
+            currentGroup++;
+            if (currentGroup >= groups.length) {
+                // Final merge
+                running = false;
+                const allHullPts = [];
+                for (const g of groups) allHullPts.push(...g.hull);
+                const finalHull = computeHull(allHullPts);
+                document.getElementById('status').textContent = `Финальная оболочка: ${finalHull.length} вершин, O(n log h) achieved!`;
+                draw();
+                return;
+            }
+            animId = setTimeout(() => requestAnimationFrame(animate), 500);
+        }
+    }
+
+    document.getElementById('randomBtn').onclick = () => { init(); draw(); };
+    document.getElementById('startBtn').onclick = () => {
+        if (running) { running = false; return; }
+        init();
+        running = true;
+        animate();
+    };
+
+    init();
+    draw();
+    </script>
+</body>
+</html>

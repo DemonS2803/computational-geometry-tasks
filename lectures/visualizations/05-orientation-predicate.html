@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Предикат ориентации — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 1rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #94a3b8; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        .info .result { font-weight: bold; margin-top: 0.5rem; font-size: 1.1rem; }
+        .info .left { color: #34d399; }
+        .info .right { color: #f87171; }
+        .info .collinear { color: #fbbf24; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .legend { display: flex; gap: 1rem; font-size: 0.8rem; color: #94a3b8; flex-wrap: wrap; }
+        .legend span { display: flex; align-items: center; gap: 4px; }
+        .legend .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Предикат ориентации</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Перетаскивайте точки A, B, Q. Наблюдайте за знаком определителя и стороной прямой.</p>
+        <div class="controls">
+            <label><input type="checkbox" id="showRegion" checked> Полуплоскости</label>
+            <label><input type="checkbox" id="showVector" checked> Вектор направления</label>
+            <label><input type="checkbox" id="showPerp"> Перпендикуляр</label>
+            <button id="randomBtn">🎲 Случайные точки</button>
+            <button id="collinearBtn">⫶ Коллинеарные</button>
+        </div>
+        <div class="legend">
+            <span><span class="dot" style="background:#34d399;"></span> D &gt; 0 (влево)</span>
+            <span><span class="dot" style="background:#f87171;"></span> D &lt; 0 (вправо)</span>
+            <span><span class="dot" style="background:#fbbf24;"></span> D = 0 (на прямой)</span>
+        </div>
+        <canvas id="canvas" width="700" height="500"></canvas>
+        <div class="info">
+            <div>Определитель: <span class="formula">D(A,B,Q) = det| ax by 1 ; bx by 1 ; qx qy 1 |</span></div>
+            <div style="margin-top:0.5rem;">
+                D = <span class="formula" id="detFormula">(ax−cx)(by−cy) − (ay−cy)(bx−cx)</span>
+            </div>
+            <div>Значение: <span id="detValue" class="formula">—</span></div>
+            <hr style="border-color:#334155;margin:0.5rem 0;">
+            <div id="result" class="result">—</div>
+            <div style="margin-top:0.5rem;font-size:0.8rem;color:#64748b;">
+                Положительный = Q слева от направленной прямой AB &nbsp;|&nbsp; 
+                Отрицательный = Q справа &nbsp;|&nbsp; Ноль = Q на прямой
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const cx = W/2, cy = H/2;
+
+    const pts = {
+        A: { x: cx - 180, y: cy + 100 },
+        B: { x: cx + 160, y: cy - 80 },
+        Q: { x: cx + 100, y: cy - 150 }
+    };
+    let dragging = null;
+
+    function det3(a, b, q) {
+        return (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        const {A, B, Q} = pts;
+        const D = det3(A, B, Q);
+        const showReg = document.getElementById('showRegion').checked;
+        const showVec = document.getElementById('showVector').checked;
+        const showPerp = document.getElementById('showPerp').checked;
+
+        // Grid
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        // Half-planes
+        if (showReg) {
+            const nx = -(B.y - A.y), ny = (B.x - A.x);
+            const len = Math.sqrt(nx*nx + ny*ny);
+            const unx = nx/len, uny = ny/len;
+            ctx.save();
+            ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+            // Left half-plane (positive D)
+            ctx.beginPath();
+            ctx.moveTo(A.x + unx*W, A.y + uny*W);
+            ctx.lineTo(B.x + unx*W, B.y + uny*W);
+            ctx.lineTo(B.x - unx*W + uny*2*W, B.y - uny*W - unx*2*W);
+            ctx.lineTo(A.x - unx*W + uny*2*W, A.y - uny*W - unx*2*W);
+            ctx.closePath();
+            ctx.fillStyle = D > 0 ? 'rgba(52,211,153,0.12)' : 'rgba(248,113,113,0.06)';
+            ctx.fill();
+            // Right half-plane
+            ctx.beginPath();
+            ctx.moveTo(A.x - unx*W, A.y - uny*W);
+            ctx.lineTo(B.x - unx*W, B.y - uny*W);
+            ctx.lineTo(B.x + unx*W - uny*2*W, B.y + uny*W + unx*2*W);
+            ctx.lineTo(A.x + unx*W - uny*2*W, A.y + uny*W + unx*2*W);
+            ctx.closePath();
+            ctx.fillStyle = D < 0 ? 'rgba(248,113,113,0.12)' : 'rgba(52,211,153,0.06)';
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // Line AB
+        const dx = B.x - A.x, dy = B.y - A.y;
+        const len = Math.sqrt(dx*dx + dy*dy);
+        const udx = dx/len, udy = dy/len;
+        ctx.beginPath();
+        ctx.moveTo(A.x - udx*300, A.y - udy*300);
+        ctx.lineTo(B.x + udx*300, B.y + udy*300);
+        ctx.strokeStyle = '#60a5fa'; ctx.lineWidth = 2; ctx.stroke();
+
+        // Perpendicular line
+        if (showPerp) {
+            const pnx = -udy, pny = udx;
+            ctx.beginPath();
+            ctx.moveTo(A.x + pnx*250, A.y + pny*250);
+            ctx.lineTo(A.x - pnx*250, A.y - pny*250);
+            ctx.strokeStyle = 'rgba(244,114,182,0.4)'; ctx.lineWidth = 1.5; ctx.setLineDash([5,5]); ctx.stroke(); ctx.setLineDash([]);
+        }
+
+        // Vector arrow
+        if (showVec) {
+            ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y);
+            ctx.strokeStyle = '#60a5fa'; ctx.lineWidth = 2.5; ctx.stroke();
+            // Arrowhead
+            const angle = Math.atan2(dy, dx);
+            ctx.beginPath();
+            ctx.moveTo(B.x, B.y);
+            ctx.lineTo(B.x - 12*Math.cos(angle-0.4), B.y - 12*Math.sin(angle-0.4));
+            ctx.moveTo(B.x, B.y);
+            ctx.lineTo(B.x - 12*Math.cos(angle+0.4), B.y - 12*Math.sin(angle+0.4));
+            ctx.stroke();
+        }
+
+        // Point labels
+        function drawPt(p, name, color) {
+            ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, Math.PI*2);
+            ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui';
+            ctx.fillText(name, p.x + 14, p.y - 6);
+        }
+        drawPt(A, 'A', '#60a5fa');
+        drawPt(B, 'B', '#34d399');
+
+        const qColor = Math.abs(D) < 1 ? '#fbbf24' : D > 0 ? '#34d399' : '#f87171';
+        drawPt(Q, 'Q', qColor);
+
+        // Q's perpendicular distance line to AB
+        if (Math.abs(D) > 0.5) {
+            const t = ((Q.x-A.x)*dx + (Q.y-A.y)*dy) / (dx*dx+dy*dy);
+            const proj = { x: A.x + t*dx, y: A.y + t*dy };
+            ctx.beginPath(); ctx.moveTo(Q.x, Q.y); ctx.lineTo(proj.x, proj.y);
+            ctx.strokeStyle = qColor; ctx.lineWidth = 1; ctx.setLineDash([4,4]); ctx.stroke(); ctx.setLineDash([]);
+        }
+
+        // Update info
+        const Dx = (B.x-A.x)*(Q.y-A.y);
+        const Dy = (B.y-A.y)*(Q.x-A.x);
+        document.getElementById('detFormula').textContent = `(${B.x-A.x.toFixed(0)}×${(Q.y-A.y).toFixed(0)}) − (${(B.y-A.y).toFixed(0)}×${(Q.x-A.x).toFixed(0)})`;
+        document.getElementById('detValue').textContent = D.toFixed(1);
+
+        const resEl = document.getElementById('result');
+        if (Math.abs(D) < 1) resEl.innerHTML = '<span class="collinear">D = 0 → Q лежит НА прямой AB (коллинеарны)</span>';
+        else if (D > 0) resEl.innerHTML = '<span class="left">D &gt; 0 → Q находится ВЛЕВО от направленной прямой AB</span>';
+        else resEl.innerHTML = '<span class="right">D &lt; 0 → Q находится ВПРАВО от направленной прямой AB</span>';
+    }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX - r.left) * W / r.width, y: (c.clientY - r.top) * H / r.height };
+    }
+    function hit(p) { for (const n of ['A','B','Q']) { if ((p.x-pts[n].x)**2+(p.y-pts[n].y)**2 < 400) return n; } return null; }
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); dragging = hit(p); });
+    canvas.addEventListener('mousemove', e => { if (!dragging) return; const p = getPos(e); pts[dragging].x = p.x; pts[dragging].y = p.y; draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+    canvas.addEventListener('touchstart', e => { e.preventDefault(); const p = getPos(e); dragging = hit(p); }, {passive:false});
+    canvas.addEventListener('touchmove', e => { e.preventDefault(); if (!dragging) return; const p = getPos(e); pts[dragging].x = p.x; pts[dragging].y = p.y; draw(); }, {passive:false});
+    canvas.addEventListener('touchend', () => dragging = null);
+
+    document.getElementById('randomBtn').onclick = () => {
+        for (const n of ['A','B','Q']) { pts[n].x = 80+Math.random()*(W-160); pts[n].y = 80+Math.random()*(H-160); }
+        draw();
+    };
+    document.getElementById('collinearBtn').onclick = () => {
+        pts.A = { x: 100, y: cy }; pts.B = { x: W-100, y: cy }; pts.Q = { x: cx + (Math.random()-0.5)*200, y: cy };
+        draw();
+    };
+    ['showRegion','showVector','showPerp'].forEach(id => document.getElementById(id).addEventListener('change', draw));
+
+    draw();
+    </script>
+</body>
+</html>

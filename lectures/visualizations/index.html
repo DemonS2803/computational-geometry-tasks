@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Визуализации — Вычислительная геометрия</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; }
+        .header { text-align: center; padding: 3rem 1rem 2rem; }
+        .header h1 { font-size: 2rem; margin-bottom: 0.5rem; background: linear-gradient(135deg, #60a5fa, #a78bfa, #f472b6); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .header p { color: #94a3b8; font-size: 1.1rem; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 1.25rem; padding: 1rem 2rem 3rem; max-width: 1400px; margin: 0 auto; }
+        .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 1.5rem; transition: border-color 0.2s, transform 0.2s; cursor: pointer; text-decoration: none; color: inherit; display: block; }
+        .card:hover { border-color: #60a5fa; transform: translateY(-2px); }
+        .card .lecture { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: #60a5fa; margin-bottom: 0.5rem; }
+        .card h2 { font-size: 1.15rem; margin-bottom: 0.5rem; }
+        .card p { color: #94a3b8; font-size: 0.9rem; line-height: 1.5; }
+        .card .tag { display: inline-block; background: #334155; color: #94a3b8; font-size: 0.7rem; padding: 2px 8px; border-radius: 4px; margin-top: 0.75rem; margin-right: 4px; }
+        .section-label { grid-column: 1 / -1; font-size: 1.2rem; font-weight: 600; color: #94a3b8; padding: 1rem 0 0.25rem; border-bottom: 1px solid #334155; margin-top: 0.5rem; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>Визуализации по вычислительной геометрии</h1>
+        <p>Интерактивные.draggable-визуализации ко всем лекциям</p>
+    </div>
+    <div class="grid">
+        <div class="section-label">Лекция 1: От точечного облака к реконструкции поверхности</div>
+        <a class="card" href="01-point-in-circle.html">
+            <div class="lecture">Лекция 1</div>
+            <h2>Тест точки в окружности</h2>
+            <p>Наглядная демонстрация критерия пустой описанной окружности. Перетаскивайте точки, наблюдайте за изменением принадлежности.</p>
+            <span class="tag">Delaunay</span><span class="tag">примитив</span>
+        </a>
+        <a class="card" href="02-paraboloid-lifting.html">
+            <div class="lecture">Лекция 1</div>
+            <h2>Параноидальное поднятие</h2>
+            <p>Преобразование нелинейного теста пустой окружности в линейное полупространственное тестирование в одном измерении выше.</p>
+            <span class="tag">lifting</span><span class="tag">3D</span>
+        </a>
+        <a class="card" href="03-delaunay-triangulation.html">
+            <div class="lecture">Лекция 1</div>
+            <h2>Делоне триангуляция</h2>
+            <p>Интерактивная триангуляция Делоне с перетаскиваемыми точками. Подсветка описанных окружностей и локальные flip-операции.</p>
+            <span class="tag">Delaunay</span><span class="tag">триангуляция</span>
+        </a>
+        <a class="card" href="04-crust-algorithm.html">
+            <div class="lecture">Лекция 1</div>
+            <h2>Алгоритм Crust</h2>
+            <p>Реконструкция поверхности из точечного облака: центроиды окружностей, фильтрация рёбер, восстановление контура.</p>
+            <span class="tag">реконструкция</span><span class="tag">surface</span>
+        </a>
+
+        <div class="section-label">Лекция 2: Основы и предикат ориентации</div>
+        <a class="card" href="05-orientation-predicate.html">
+            <div class="lecture">Лекция 2</div>
+            <h2>Предикат ориентации</h2>
+            <p>Определение стороны прямой для точки через знак определителя. Перетаскивайте точки и линию, наблюдайте за сменой знака.</p>
+            <span class="tag">определитель</span><span class="tag">affine</span>
+        </a>
+        <a class="card" href="06-affine-combination.html">
+            <div class="lecture">Лекция 2</div>
+            <h2>Аффинные комбинации</h2>
+            <p>Линейность вдоль отрезка: P(t) = t·A + (1−t)·B. Двигайте точку по отрезку, следите за линейным изменением определителя.</p>
+            <span class="tag">affine</span><span class="tag">промежуточное значение</span>
+        </a>
+        <a class="card" href="07-homogeneous-coords.html">
+            <div class="lecture">Лекция 2</div>
+            <h2>Однородные координаты</hparameter>
+            <p>Масштабная инвариантность, точки на бесконечности, дуальность точка-прямая. Визуализация проективной плоскости.</p>
+            <span class="tag">проективная геометрия</span><span class="tag">∞</span>
+        </a>
+
+        <div class="section-label">Лекция 3: Надёжные вычисления геометрических предикатов</div>
+        <a class="card" href="08-floating-point-error.html">
+            <div class="lecture">Лекция 3</div>
+            <h2>Ошибка с плавающей запятой</h2>
+            <p>Визуализация модели ошибок FP, фильтра ошибок, интервального арифметики и сравнения с точными вычислениями.</p>
+            <span class="tag">IEEE 754</span><span class="tag">robust</span>
+        </a>
+
+        <div class="section-label">Лекция 4: Выпуклая оболочка на плоскости</div>
+        <a class="card" href="09-graham-scan.html">
+            <div class="lecture">Лекция 4</div>
+            <h2>Graham scan</h2>
+            <p>Пошаговая визуализация: угловая сортировка, стек, поддержание выпуклости. Амортизированный O(n) скан.</p>
+            <span class="tag">scan</span><span class="tag">st</span>
+        </a>
+        <a class="card" href="10-monotone-chain.html">
+            <div class="lecture">Лекция 4</div>
+            <h2>Monotone chain (Andrew)</h2>
+            <p>Лексикографическая сортировка, построение верхней и нижней цепей отдельно. Минимум вызовов предиката ориентации.</p>
+            <span class="tag">lexicographic</span><span class="tag">monotone</span>
+        </a>
+        <a class="card" href="11-jarvis-march.html">
+            <div class="lecture">Лекция 4</div>
+            <h2>Jarvis march (Gift Wrapping)</h2>
+            <p>Алгоритм с чувствительностью к выходу: O(nh). Обёртывание вокруг выпуклой оболочки по часовой стрелке.</p>
+            <span class="tag">output sensitive</span><span class="tag">gift wrapping</span>
+        </a>
+        <a class="card" href="12-dynamic-hull.html">
+            <div class="lecture">Лекция 4</div>
+            <h2>Динамическая выпуклая оболочка</h2>
+            <p>Добавление и удаление точек в реальном времени. Конфликтные рёбра, поиск касательных, обновление BST.</p>
+            <span class="tag">dynamic</span><span class="tag">BST</span>
+        </a>
+        <a class="card" href="13-chan-algorithm.html">
+            <div class="lecture">Лекция 4</div>
+            <h2>Алгоритм Чена</h2>
+            <p>Группировка + итеративное угадывание: супер-возрастающая последовательность O(n log h). Вложенная иерархия полигонов.</p>
+            <span class="tag">O(n log h)</span><span class="tag">grouping</span>
+        </a>
+
+        <div class="section-label">Лекция 5: Случайная инкрементальная 3D-геометрия</div>
+        <a class="card" href="14-randomized-incremental.html">
+            <div class="lecture">Лекция 5</div>
+            <h2>Случайная инкрементальная оболочка</h2>
+            <p>Случайная перестановка точек, конфликты рёбер, видимая цепь, анализ обратной связи. O(n log n) ожидаемое время.</p>
+            <span class="tag">randomized</span><span class="tag">backward analysis</span>
+        </a>
+        <a class="card" href="15-3d-convex-hull.html">
+            <div class="lecture">Лекция 5</div>
+            <h2>3D выпуклая оболочка</h2>
+            <p>Интерактивная 3D-визуализация: вращение, Euler's формула, грани, рёбра, вершины. Инкрементальное построение.</p>
+            <span class="tag">3D</span><span class="tag">Euler</span>
+        </a>
+        <a class="card" href="16-dcel.html">
+            <div class="lecture">Лекция 5</div>
+            <h2>DCEL — двойственно связанный список рёбер</h2>
+            <p>Half-edges, twin pointers, next-указатели. Обход лица, соседство рёбер, инцидентные вершины.</p>
+            <span class="tag">data structure</span><span class="tag">mesh</span>
+        </a>
+
+        <div class="section-label">Лекция 6: Пространственные индексы</div>
+        <a class="card" href="17-range-tree.html">
+            <div class="lecture">Лекция 6</div>
+            <h2>Range tree</h2>
+            <p>Основной BST по x, вторичные структуры по y. Фракциональное каскадирование для O(log n + k) запроса.</p>
+            <span class="tag">range query</span><span class="tag">fractional cascading</span>
+        </a>
+        <a class="card" href="18-kd-tree.html">
+            <div class="lecture">Лекция 6</div>
+            <h2>Kd-tree</h2>
+            <p>Медианные разбиения, чередующиеся оси, рекурсивный обход. O(√n + k) запрос диапазона.</p>
+            <span class="tag">partitioning</span><span class="tag">balanced</span>
+        </a>
+        <a class="card" href="19-nearest-neighbor.html">
+            <div class="lecture">Лекция 6</div>
+            <h2>Поиск ближайшего соседа</h2>
+            <p>Приоритетная очередь по границам поддеревьев, ветвление и отсечение. Tочный и приближённый (ε-NN) поиск.</p>
+            <span class="tag">NN</span><span class="tag">branch-and-bound</span>
+        </a>
+        <a class="card" href="20-interval-tree.html">
+            <div class="lecture">Лекция 6</div>
+            <h2>Интервальное дерево и пересечение прямоугольников</h2>
+            <p>Вертикальные линии-пересечения с горизонтальными отрезками. Разложение пересечения прямоугольников на сегментные запросы.</p>
+            <span class="tag">intersection</span><span class="tag">segments</span>
+        </a>
+
+        <div class="section-label">Лекция 11: Пересечение полуплоскостей и динамическая триангуляция Делоне</div>
+        <a class="card" href="21-half-plane-intersection.html">
+            <div class="lecture">Лекция 11</div>
+            <h2>Пересечение полуплоскостей (стековый алгоритм)</h2>
+            <p>Сортировка по углу нормали, стек — аналог Graham scan. Два прохода для замкнутости. Детерминант 3×3 для события слияния.</p>
+            <span class="tag">полуплоскости</span><span class="tag">stack</span><span class="tag">duality</span>
+        </a>
+        <a class="card" href="22-delaunay-flip-insert.html">
+            <div class="lecture">Лекция 11</div>
+            <h2>Флип рёбер и вставка точки</h2>
+            <p>Плохое ребро AB → хорошее CD. Вставка: соединить Q с вершинами, флипать противолежащие. Объём монотонно растёт.</p>
+            <span class="tag">flip</span><span class="tag">вставка</span><span class="tag">paraboloid</span>
+        </a>
+
+        <div class="section-label">Лекция 12: Диаграмма Вороного и интерполяция Симпсона</div>
+        <a class="card" href="23-voronoi-delaunay.html">
+            <div class="lecture">Лекция 12</div>
+            <h2>Двойственность Вороного ↔ Делоне</h2>
+            <p>Ребро Вороного ↔ ребро Делоне. Вершина Вороного (степень 3) ↔ треугольник Делоне. Подсветка соответствий.</p>
+            <span class="tag">Voronoi</span><span class="tag">двойственность</span><span class="tag">DCEL</span>
+        </a>
+        <a class="card" href="24-simpson-interpolation.html">
+            <div class="lecture">Лекция 12</div>
+            <h2>Интерполяция Симпсона</h2>
+            <p>Веса αᵢ = sᵢ/S из площадей ячеек Вороного. Сравнение с билинейной интерполяцией. Пошапное изменение.</p>
+            <span class="tag">интерполяция</span><span class="tag">Simpson</span><span class="tag">weights</span>
+        </a>
+    </div>
+</body>
+</html>

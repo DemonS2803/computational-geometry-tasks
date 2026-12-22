@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>K-d дерево — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .stats { font-size: 0.85rem; color: #94a3b8; max-width: 700px; width: 100%; display: flex; gap: 1rem; flex-wrap: wrap; }
+        .stats span { background: #0f172a; padding: 4px 10px; border-radius: 4px; }
+        .legend { display: flex; gap: 1rem; flex-wrap: wrap; max-width: 700px; }
+        .legend-item { display: flex; align-items: center; gap: 0.3rem; font-size: 0.8rem; }
+        .legend-line { width: 20px; height: 3px; border-radius: 1px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>K-d дерево с разбиением по медиане</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Рекурсивное разбиение пространства: чётные уровни по X, нечётные по Y</p>
+        <div class="controls">
+            <button id="randomBtn">🎲 15 точек</button>
+            <button id="showTreeBtn">🌳 Показать/скрыть дерево</button>
+        </div>
+        <div class="legend">
+            <div class="legend-item"><div class="legend-line" style="background:#f472b6;"></div> Разделение по X</div>
+            <div class="legend-item"><div class="legend-line" style="background:#a78bfa;"></div> Разделение по Y</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#60a5fa;"></div> Точка</div>
+        </div>
+        <canvas id="canvas" width="700" height="400"></canvas>
+        <div class="stats">
+            <span>Глубина дерева: <b id="depth">0</b></span>
+            <span>Точек: <b id="totalPts">0</b></span>
+            <span>Узлов: <b id="nodeCount">0</b></span>
+        </div>
+        <div class="info">
+            <div style="font-size:0.85rem;">
+                <b>K-d дерево</b> — структура для разбиения пространства на k измерений.
+                <br><b>Построение:</b> рекурсивно выбрать медиану по оси (x→y→x→y...), разделить на две части.
+                <br><b>Поиск:</b> O(log n) в среднем для ближайшей точки.
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+
+    let points = [];
+    let kdTree = null;
+    let showTree = true;
+    let dragging = null;
+
+    function cross(o, a, b) { return (a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x); }
+    function dist2(a, b) { return (a.x-b.x)**2 + (a.y-b.y)**2; }
+
+    class KDNode {
+        constructor(point, axis, left, right) {
+            this.point = point;
+            this.axis = axis; // 0 = x, 1 = y
+            this.left = left;
+            this.right = right;
+            this.minX = point.x, this.maxX = point.x;
+            this.minY = point.y, this.maxY = point.y;
+        }
+    }
+
+    function buildKDTree(pts, depth = 0) {
+        if (pts.length === 0) return null;
+        if (pts.length === 1) {
+            const node = new KDNode(pts[0], depth % 2, null, null);
+            return node;
+        }
+
+        const axis = depth % 2;
+        const sorted = [...pts].sort((a, b) => axis === 0 ? a.x - b.x : a.y - b.y);
+        const mid = Math.floor(sorted.length / 2);
+        const point = sorted[mid];
+
+        const left = buildKDTree(sorted.slice(0, mid), depth + 1);
+        const right = buildKDTree(sorted.slice(mid + 1), depth + 1);
+
+        const node = new KDNode(point, axis, left, right);
+
+        // Compute bounding box
+        if (left) { node.minX = Math.min(node.minX, left.minX); node.maxX = Math.max(node.maxX, left.maxX);
+            node.minY = Math.min(node.minY, left.minY); node.maxY = Math.max(node.maxY, left.maxY); }
+        if (right) { node.minX = Math.min(node.minX, right.minX); node.maxX = Math.max(node.maxX, right.maxX);
+            node.minY = Math.min(node.minY, right.minY); node.maxY = Math.max(node.maxY, right.maxY); }
+
+        return node;
+    }
+
+    function getDepth(node) {
+        if (!node) return 0;
+        return 1 + Math.max(getDepth(node.left), getDepth(node.right));
+    }
+
+    function countNodes(node) {
+        if (!node) return 0;
+        return 1 + countNodes(node.left) + countNodes(node.right);
+    }
+
+    // Bounding box for a node
+    function getBounds(node) {
+        if (!node) return null;
+        return { x1: node.minX, y1: node.minY, x2: node.maxX, y2: node.maxY };
+    }
+
+    function toCanvas(p) {
+        return { x: 40 + (p.x / 1000) * (W - 80), y: H - 40 - (p.y / 1000) * (H - 80) };
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+
+        // Grid
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 40; x < W - 40; x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+        for (let y = 40; y < H - 40; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+        // Axis labels
+        ctx.fillStyle = '#64748b'; ctx.font = '9px system-ui';
+        for (let v = 0; v <= 1000; v += 200) {
+            const cx = 40 + (v / 1000) * (W - 80);
+            ctx.fillText(v, cx - 8, H - 20);
+        }
+
+        if (kdTree && showTree) {
+            drawKDNode(kdTree, 40, 40, W - 40, H - 40);
+        }
+
+        // Draw points
+        for (const p of points) {
+            const c = toCanvas(p);
+            ctx.beginPath(); ctx.arc(c.x, c.y, 5, 0, Math.PI * 2);
+            ctx.fillStyle = '#60a5fa'; ctx.fill();
+            ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+        }
+
+        document.getElementById('totalPts').textContent = points.length;
+        document.getElementById('depth').textContent = kdTree ? getDepth(kdTree) : 0;
+        document.getElementById('nodeCount').textContent = kdTree ? countNodes(kdTree) : 0;
+    }
+
+    function drawKDNode(node, x1, y1, x2, y2, depth = 0) {
+        if (!node || depth > 10) return;
+        const c = toCanvas(node.point);
+
+        // Draw splitting line
+        if (depth < 8 && node.left && node.right) {
+            if (node.axis === 0) {
+                // Vertical line at x = point.x
+                const lx = c.x;
+                ctx.beginPath(); ctx.moveTo(lx, y1); ctx.lineTo(lx, y2);
+                ctx.strokeStyle = 'rgba(244,114,182,0.4)'; ctx.lineWidth = 1.5; ctx.stroke();
+            } else {
+                // Horizontal line at y = point.y
+                const ly = c.y;
+                ctx.beginPath(); ctx.moveTo(x1, ly); ctx.lineTo(x2, ly);
+                ctx.strokeStyle = 'rgba(167,139,250,0.4)'; ctx.lineWidth = 1.5; ctx.stroke();
+            }
+        }
+
+        // Draw node
+        ctx.beginPath(); ctx.arc(c.x, c.y, 4 + depth, 0, Math.PI * 2);
+        ctx.fillStyle = '#60a5fa'; ctx.fill();
+        ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+
+        // Axis label
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 8px system-ui';
+        ctx.fillText(`(${node.axis === 0 ? 'X' : 'Y'})`, c.x - 8, c.y - 8 - depth);
+
+        // Recurse
+        if (node.left) drawKDNode(node.left, x1, y1, c.x, y2, depth + 1);
+        if (node.right) drawKDNode(node.right, c.x, y1, x2, y2, depth + 1);
+    }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX-r.left)*W/r.width, y: (c.clientY-r.top)*H/r.height };
+    }
+
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); for (let i = 0; i < points.length; i++) { if ((p.x-toCanvas(points[i]).x)**2+(p.y-toCanvas(points[i]).y)**2 < 400) { dragging = i; break; } } });
+    canvas.addEventListener('mousemove', e => { if (dragging === null) return; const p = getPos(e); points[dragging].x = Math.max(0,Math.min(1000,toCanvas(points[dragging]).x)); points[dragging].y = Math.max(0,Math.min(1000,H-toCanvas(points[dragging]).y)); points[dragging].x = ((p.x-40)/(W-80))*1000; points[dragging].y = ((H-40-p.y)/(H-80))*1000; kdTree = buildKDTree(points); draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+
+    document.getElementById('randomBtn').onclick = () => {
+        points = [];
+        for (let i = 0; i < 15; i++) {
+            points.push({ x: Math.floor(Math.random() * 900 + 50), y: Math.floor(Math.random() * 900 + 50) });
+        }
+        kdTree = buildKDTree(points);
+        draw();
+    };
+
+    document.getElementById('showTreeBtn').onclick = () => {
+        showTree = !showTree;
+        draw();
+    };
+
+    // Initialize
+    points = [];
+    for (let i = 0; i < 15; i++) {
+        points.push({ x: Math.floor(Math.random() * 900 + 50), y: Math.floor(Math.random() * 900 + 50) });
+    }
+    kdTree = buildKDTree(points);
+    draw();
+    </script>
+</body>
+</html>

@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Jarvis march — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .status { font-size: 0.9rem; padding: 0.5rem; background: #0f172a; border-radius: 6px; max-width: 700px; width: 100%; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Jarvis march (Gift Wrapping)</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Обёртывание вокруг выпуклой оболочки: O(nh). Находим следующую вершину — самая левая от текущей.</p>
+        <div class="controls">
+            <button id="randomBtn">🎲 25 точек</button>
+            <button id="startBtn">▶ Старт</button>
+            <button id="stepBtn">⏭ Шаг</button>
+        </div>
+        <canvas id="canvas" width="700" height="450"></canvas>
+        <div class="status" id="status">Нажмите «Старт» для запуска</div>
+        <div class="info">
+            <div>Вершин на оболочке: <span class="formula" id="hVal">0</span> &nbsp;|&nbsp; Проверок: <span class="formula" id="checksVal">0</span></div>
+            <hr style="border-color:#334155;margin:0.5rem 0;">
+            <div style="font-size:0.85rem;">
+                <b>Алгоритм:</b> Начинаем с самой левой точки. Для каждой текущей вершины выбираем следующую как «самую левую»
+                (минимальный полярный угол). Повторяем, пока не вернёмся к начальной точке.
+                <br><b>Сложность:</b> O(nh), где h — число вершин на оболочке.
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    let points = [];
+    let hull = [];
+    let current = null;
+    let next = null;
+    let checks = 0;
+    let running = false;
+    let stepMode = false;
+    let animId = null;
+    let dragging = null;
+    let progress = 0; // 0-1 for current edge animation
+
+    function cross(o, a, b) { return (a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x); }
+
+    function dist2(a, b) { return (a.x-b.x)**2+(a.y-b.y)**2; }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX - r.left) * W / r.width, y: (c.clientY - r.top) * H / r.height };
+    }
+
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); for (let i = 0; i < points.length; i++) { if ((p.x-points[i].x)**2+(p.y-points[i].y)**2 < 400) { dragging = i; break; } } });
+    canvas.addEventListener('mousemove', e => { if (dragging === null) return; const p = getPos(e); points[dragging].x = Math.max(20, Math.min(W-20, p.x)); points[dragging].y = Math.max(20, Math.min(H-20, p.y)); draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+
+    function init() {
+        points = [];
+        for (let i = 0; i < 25; i++) points.push({ x: 40+Math.random()*(W-80), y: 40+Math.random()*(H-80) });
+    }
+
+    function stepJarvis() {
+        if (hull.length === 0) {
+            // Find leftmost
+            let minIdx = 0;
+            for (let i = 1; i < points.length; i++) if (points[i].x < points[minIdx].x) minIdx = i;
+            current = points[minIdx];
+            hull.push(current);
+            return true;
+        }
+
+        // Find next hull vertex: most counterclockwise (smallest cross product > 0)
+        next = null;
+        for (const p of points) {
+            if (p === current) continue;
+            if (!next) { next = p; continue; }
+            const cp = cross(current, next, p);
+            if (cp < 0) next = p; // more to the right (clockwise from current perspective)
+            else if (cp === 0 && dist2(current, p) > dist2(current, next)) next = p; // further collinear
+            checks++;
+        }
+
+        if (next === hull[0]) return false; // done
+        hull.push(next);
+        current = next;
+        return true;
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        // Hull edges
+        if (hull.length > 1) {
+            ctx.beginPath();
+            ctx.moveTo(hull[0].x, hull[0].y);
+            for (let i = 1; i < hull.length; i++) ctx.lineTo(hull[i].x, hull[i].y);
+            ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.5; ctx.stroke();
+            ctx.fillStyle = 'rgba(52,211,153,0.08)';
+            ctx.lineTo(hull[0].x, hull[0].y); ctx.closePath(); ctx.fill();
+        }
+
+        // Current edge animation
+        if (running || stepMode) {
+            if (next) {
+                const ex = current.x + (next.x - current.x) * progress;
+                const ey = current.y + (next.y - current.y) * progress;
+                ctx.beginPath(); ctx.moveTo(current.x, current.y); ctx.lineTo(ex, ey);
+                ctx.strokeStyle = 'rgba(251,191,36,0.7)'; ctx.lineWidth = 3; ctx.stroke();
+            }
+        }
+
+        // Points
+        for (let i = 0; i < points.length; i++) {
+            const p = points[i];
+            const isHull = hull.includes(p);
+            const isCurrent = p === current;
+            const isNext = p === next;
+
+            let color = '#60a5fa', radius = 6;
+            if (isCurrent) { color = '#f472b6'; radius = 9; }
+            else if (isNext && (running || stepMode)) { color = '#fbbf24'; radius = 8; }
+            else if (isHull) { color = '#34d399'; radius = 7; }
+
+            ctx.beginPath(); ctx.arc(p.x, p.y, radius, 0, Math.PI*2);
+            ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+        }
+
+        // Label hull vertices
+        for (let i = 0; i < hull.length; i++) {
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui';
+            const p = hull[i];
+            const angle = i === 0 ? -Math.PI/2 : Math.atan2(p.y - hull[(i+1)%hull.length].y, p.x - hull[(i+1)%hull.length].x);
+            ctx.fillText(i+1, p.x + Math.cos(angle)*14, p.y + Math.sin(angle)*14 + 3);
+        }
+
+        // Status
+        document.getElementById('hVal').textContent = hull.length;
+        document.getElementById('checksVal').textContent = checks;
+
+        if (hull.length === 0 && !running && !stepMode) {
+            document.getElementById('status').textContent = 'Нажмите «Старт» для запуска';
+        } else if (next === null && hull.length > 0 && !running && !stepMode) {
+            document.getElementById('status').textContent = `Готово! Оболочка: ${hull.length} вершин, проверок: ${checks}`;
+        } else if (running || stepMode) {
+            document.getElementById('status').textContent = `Текущая: (${current.x.toFixed(0)},${current.y.toFixed(0)}) → ищем следующую...`;
+        }
+    }
+
+    function animate() {
+        if (!running) return;
+        progress += 0.05;
+        if (progress >= 1) {
+            progress = 0;
+            stepJarvis();
+            if (next === null || next === hull[0]) {
+                running = false;
+                document.getElementById('startBtn').textContent = '▶ Старт';
+                next = null;
+            }
+        }
+        draw();
+        animId = requestAnimationFrame(animate);
+    }
+
+    document.getElementById('randomBtn').onclick = () => { init(); hull = []; current = null; next = null; checks = 0; running = false; stepMode = false; progress = 0; draw(); };
+
+    document.getElementById('startBtn').onclick = () => {
+        if (running) { running = false; document.getElementById('startBtn').textContent = '▶ Старт'; return; }
+        if (hull.length === 0) { init(); }
+        hull = []; current = null; next = null; checks = 0; progress = 0;
+        running = true; stepMode = false;
+        document.getElementById('startBtn').textContent = '⏸ Пауза';
+        animate();
+    };
+
+    document.getElementById('stepBtn').onclick = () => {
+        running = false; stepMode = true;
+        document.getElementById('startBtn').textContent = '▶ Старт';
+        if (next === null && hull.length === 0) {
+            hull = []; current = null; next = null; checks = 0; progress = 0;
+            stepJarvis(); progress = 0;
+        } else if (next === null && hull.length > 0) {
+            next = null; current = null;
+            if (!stepJarvis()) { next = null; }
+            if (next) progress = 0;
+        } else if (next) {
+            progress += 0.05;
+            if (progress >= 1) {
+                progress = 0;
+                stepJarvis();
+                if (next === null || next === hull[0]) next = null;
+            }
+        }
+        draw();
+    };
+
+    init();
+    draw();
+    </script>
+</body>
+</html>

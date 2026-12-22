@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Интерполяция Симпсона — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .dual-view { display: flex; gap: 1rem; width: 100%; max-width: 700px; }
+        .dual-view canvas { flex: 1; }
+        .dual-label { text-align: center; font-size: 0.75rem; color: #64748b; margin-top: 4px; }
+        .weights-panel { background: #0f172a; border-radius: 8px; padding: 0.75rem 1rem; font-size: 0.85rem; max-width: 700px; width: 100%; min-height: 2.4em; }
+        .weights-panel .label { color: #64748b; font-size: 0.75rem; }
+        .weight-bar { display: flex; align-items: center; gap: 4px; margin-top: 2px; }
+        .weight-bar .name { width: 20px; text-align: right; font-size: 0.7rem; color: #64748b; }
+        .weight-bar .bar { height: 12px; border-radius: 2px; transition: width 0.2s; }
+        .weight-bar .value { font-size: 0.75rem; color: #94a3b8; min-width: 36px; }
+        .legend { display: flex; gap: 1rem; font-size: 0.8rem; color: #94a3b8; flex-wrap: wrap; }
+        .legend span { display: flex; align-items: center; gap: 4px; }
+        .legend .line { width: 20px; height: 3px; display: inline-block; border-radius: 1px; }
+        .method-select { display: flex; gap: 0.5rem; align-items: center; }
+        .method-select button { background: #1e293b; border: 1px solid #334155; color: #94a3b8; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 0.8rem; }
+        .method-select button.active { background: #2563eb; color: #fff; border-color: #3b82f6; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Интерполяция Симпсона на весах площадей ячеек Вороного</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Перемещайте точку Q — веса α<sub>i</sub> = s<sub>i</sub>/S меняются плавно. Сравнение с билинейной интерполяцией.</p>
+        <div class="controls">
+            <div class="method-select">
+                <button class="active" data-method="simpson">Симпсон</button>
+                <button data-method="bilinear">Билинейная</button>
+            </div>
+            <button id="randomBtn">🎲 Случайные</button>
+            <button id="showVoronoiBtn">🔲 Ячейки</button>
+        </div>
+        <div class="dual-view">
+            <div>
+                <canvas id="canvas" width="350" height="400"></canvas>
+                <div class="dual-label">Триангуляция Делоне + веса</div>
+            </div>
+            <div>
+                <canvas id="heatmap" width="350" height="400"></canvas>
+                <div class="dual-label">Поверхность интерполяции</div>
+            </div>
+        </div>
+        <div class="weights-panel">
+            <div class="label">Веса α<sub>i</sub> для точки Q:</div>
+            <div id="weightBars"></div>
+            <div style="margin-top:4px;font-size:0.8rem;color:#94a3b8;">
+                Результат: <span class="formula" id="interpResult">—</span>
+            </div>
+        </div>
+        <div class="legend">
+            <span><span class="line" style="background:#60a5fa"></span> Рёбра Делоне</span>
+            <span><span class="line" style="background:#f472b6"></span> Точки</span>
+            <span><span class="line" style="background:#fbbf24"></span> Точка Q</span>
+            <span><span class="line" style="background:#34d399"></span> Ячейки Вороного</span>
+        </div>
+        <div class="info">
+            <div><span class="formula">f̂(Q) = Σ α<sub>i</sub> · f(O<sub>i</sub>)</span>, где α<sub>i</sub> = s<sub>i</sub> / S</div>
+            <div style="margin-top:0.3rem;">s<sub>i</sub> = площадь куска ячейки O<sub>i</sub>, «съеденного» Q при вставке.</div>
+            <div style="margin-top:0.3rem;font-size:0.85rem;color:#94a3b8;">
+                Билинейная: f̂(Q) = α·f(A) + β·f(B) + γ·f(C) (барицентрические координаты в треугольнике).
+                Симпсон учитывает ВСЕ точки, билинейная — только 3 вершины.
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const heatCanvas = document.getElementById('heatmap');
+    const hctx = heatCanvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const Ww = heatCanvas.width, Wh = heatCanvas.height;
+
+    let pts = [];
+    let values = [];
+    let Q = { x: 200, y: 200 };
+    let showVoronoi = false;
+    let method = 'simpson';
+    let draggingQ = false;
+
+    function cross2(a, b, c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); }
+    function dist2(a, b) { return (a.x - b.x) ** 2 + (a.y - b.y) ** 2; }
+
+    function circumcenter(A, B, C) {
+        const D = 2 * (A.x * (B.y - C.y) + B.x * (C.y - A.y) + C.x * (A.y - B.y));
+        if (Math.abs(D) < 1e-10) return null;
+        const ux = ((A.x ** 2 + A.y ** 2) * (B.y - C.y) + (B.x ** 2 + B.y ** 2) * (C.y - A.y) + (C.x ** 2 + C.y ** 2) * (A.y - B.y)) / D;
+        const uy = ((A.x ** 2 + A.y ** 2) * (C.x - B.x) + (B.x ** 2 + B.y ** 2) * (A.x - C.x) + (C.x ** 2 + C.y ** 2) * (B.x - A.x)) / D;
+        return { x: ux, y: uy };
+    }
+
+    function bruteForceDelaunay(pts) {
+        const n = pts.length;
+        if (n < 3) return [];
+        const tris = [];
+        for (let i = 0; i < n; i++) {
+            for (let j = i + 1; j < n; j++) {
+                for (let k = j + 1; k < n; k++) {
+                    let empty = true;
+                    for (let m = 0; m < n; m++) {
+                        if (m === i || m === j || m === k) continue;
+                        const cc = circumcenter(pts[i], pts[j], pts[k]);
+                        if (cc && dist2(cc, pts[m]) < dist2(cc, pts[i]) - 1e-6) { empty = false; break; }
+                    }
+                    if (empty && cross2(pts[i], pts[j], pts[k]) > 0) tris.push([i, j, k]);
+                }
+            }
+        }
+        return tris;
+    }
+
+    function computeVoronoiCells(pts) {
+        const n = pts.length;
+        const cells = [];
+        const margin = 10;
+
+        for (let i = 0; i < n; i++) {
+            let cell = [
+                { x: margin, y: margin }, { x: W - margin, y: margin },
+                { x: W - margin, y: H - margin }, { x: margin, y: H - margin }
+            ];
+
+            for (let j = 0; j < n; j++) {
+                if (i === j) continue;
+                const mx = (pts[i].x + pts[j].x) / 2;
+                const my = (pts[i].y + pts[j].y) / 2;
+                const nx = pts[j].x - pts[i].x;
+                const ny = pts[j].y - pts[i].y;
+
+                const newCell = [];
+                for (let v = 0; v < cell.length; v++) {
+                    const curr = cell[v];
+                    const next = cell[(v + 1) % cell.length];
+                    const currSide = nx * (curr.x - mx) + ny * (curr.y - my) <= 0;
+                    const nextSide = nx * (next.x - mx) + ny * (next.y - my) <= 0;
+
+                    if (currSide) newCell.push(curr);
+                    if (currSide !== nextSide) {
+                        const dx = next.x - curr.x, dy = next.y - curr.y;
+                        const denom = dx * nx + dy * ny;
+                        if (Math.abs(denom) > 1e-10) {
+                            const t = ((mx - curr.x) * nx + (my - curr.y) * ny) / denom;
+                            newCell.push({ x: curr.x + t * dx, y: curr.y + t * dy });
+                        }
+                    }
+                }
+                cell = newCell;
+                if (cell.length < 3) break;
+            }
+            cells.push(cell.length >= 3 ? cell : null);
+        }
+        return cells;
+    }
+
+    // Simpson weights: for each triangle incident to Q, compute contribution
+    function computeSimpsonWeights(pts, tris, Q) {
+        const n = pts.length;
+        const weights = new Array(n).fill(0);
+
+        // Find nearest point
+        let nearest = 0, minDist = Infinity;
+        for (let i = 0; i < n; i++) {
+            const d = dist2(pts[i], Q);
+            if (d < minDist) { minDist = d; nearest = i; }
+        }
+
+        // Get incident triangles to nearest point
+        const incidentTris = [];
+        for (let t = 0; t < tris.length; t++) {
+            if (tris[t].includes(nearest)) incidentTris.push(t);
+        }
+
+        // Get neighbors
+        const neighbors = new Set();
+        for (const t of incidentTris) {
+            for (const v of tris[t]) {
+                if (v !== nearest) neighbors.add(v);
+            }
+        }
+
+        // For each incident triangle, compute area contribution
+        // Area = cross product of vectors from Q to triangle vertices via circumcenter
+        for (const ti of incidentTris) {
+            const tri = tris[ti];
+            const A = pts[tri[0]], B = pts[tri[1]], C = pts[tri[2]];
+            const cc = circumcenter(A, B, C);
+            if (!cc) continue;
+
+            // Contribution from triangle area and distance to circumcenter
+            const area = Math.abs(cross2(Q, A, cc)) + Math.abs(cross2(Q, B, cc)) + Math.abs(cross2(Q, C, cc));
+            for (const v of tri) {
+                weights[v] += area / 3;
+            }
+        }
+
+        // Add nearest point's Voronoi cell area
+        const cells = computeVoronoiCells(pts);
+        if (cells[nearest]) {
+            const cell = cells[nearest];
+            let cellArea = 0;
+            for (let i = 0; i < cell.length; i++) {
+                cellArea += cross2(Q, cell[i], cell[(i + 1) % cell.length]) / 2;
+            }
+            weights[nearest] += Math.abs(cellArea);
+        }
+
+        // Normalize
+        const sum = weights.reduce((a, b) => a + b, 0);
+        if (sum > 0) {
+            for (let i = 0; i < n; i++) weights[i] /= sum;
+        }
+
+        return { weights, nearest, incidentTris: [...neighbors], cell: cells[nearest] };
+    }
+
+    // Barycentric coordinates
+    function barycentric(Q, A, B, C) {
+        const denom = cross2(A, B, C);
+        if (Math.abs(denom) < 1e-10) return { a: 0, b: 0, c: 0 };
+        const a = cross2(Q, B, C) / denom;
+        const b = cross2(Q, C, A) / denom;
+        const c = cross2(Q, A, B) / denom;
+        return { a, b, c };
+    }
+
+    function pointInTriangle(P, A, B, C) {
+        const d1 = cross2(P, A, B);
+        const d2 = cross2(P, B, C);
+        const d3 = cross2(P, C, A);
+        const hasNeg = (d1 < -1e-6) || (d2 < -1e-6) || (d3 < -1e-6);
+        const hasPos = (d1 > 1e-6) || (d2 > 1e-6) || (d3 > 1e-6);
+        return !(hasNeg && hasPos);
+    }
+
+    function drawGrid(ctx2, w, h) {
+        ctx2.fillStyle = '#1e293b'; ctx2.fillRect(0, 0, w, h);
+        ctx2.strokeStyle = '#1a2332'; ctx2.lineWidth = 1;
+        for (let x = 0; x < w; x += 30) { ctx2.beginPath(); ctx2.moveTo(x, 0); ctx2.lineTo(x, h); ctx2.stroke(); }
+        for (let y = 0; y < h; y += 30) { ctx2.beginPath(); ctx2.moveTo(0, y); ctx2.lineTo(w, y); ctx2.stroke(); }
+    }
+
+    function drawMain() {
+        drawGrid(ctx, W, H);
+        const tris = bruteForceDelaunay(pts);
+        const { weights, nearest, incidentTris, cell } = computeSimpsonWeights(pts, tris, Q);
+
+        // Voronoi cells
+        if (showVoronoi && cell) {
+            ctx.strokeStyle = 'rgba(52,211,153,0.4)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(cell[0].x, cell[0].y);
+            for (let i = 1; i < cell.length; i++) ctx.lineTo(cell[i].x, cell[i].y);
+            ctx.closePath();
+            ctx.stroke();
+        }
+
+        // Triangles
+        for (const t of tris) {
+            const A = pts[t[0]], B = pts[t[1]], C = pts[t[2]];
+            ctx.beginPath();
+            ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath();
+            ctx.fillStyle = 'rgba(96,165,250,0.06)'; ctx.fill();
+        }
+
+        // Edges
+        const edgeSet = new Set();
+        for (const t of tris) {
+            for (let e = 0; e < 3; e++) {
+                const a = Math.min(t[e], t[(e + 1) % 3]), b = Math.max(t[e], t[(e + 1) % 3]);
+                const key = `${a},${b}`;
+                if (edgeSet.has(key)) continue;
+                edgeSet.add(key);
+                const isIncident = incidentTris.includes(a) && t.includes(a) && t.includes(b);
+                ctx.beginPath();
+                ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y);
+                ctx.strokeStyle = isIncident ? 'rgba(251,191,36,0.5)' : '#60a5fa';
+                ctx.lineWidth = isIncident ? 2.5 : 1.5; ctx.stroke();
+            }
+        }
+
+        // Circumcenters of incident triangles
+        for (const ti of tris) {
+            if (incidentTris.includes(ti[0]) || incidentTris.includes(ti[1]) || incidentTris.includes(ti[2])) {
+                const A = pts[ti[0]], B = pts[ti[1]], C = pts[ti[2]];
+                const cc = circumcenter(A, B, C);
+                if (cc) {
+                    const r = Math.hypot(A.x - cc.x, A.y - cc.y);
+                    ctx.beginPath(); ctx.arc(cc.x, cc.y, r, 0, Math.PI * 2);
+                    ctx.strokeStyle = 'rgba(251,191,36,0.25)'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+                }
+            }
+        }
+
+        // Vertices
+        const labels = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        for (let i = 0; i < pts.length; i++) {
+            const radius = 5 + weights[i] * 15;
+            ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, radius, 0, Math.PI * 2);
+            const hue = 200 + weights[i] * 60;
+            ctx.fillStyle = `hsl(${hue}, 70%, 65%)`; ctx.fill();
+            ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 9px system-ui';
+            ctx.fillText(labels[i] || i.toString(), pts[i].x + radius + 6, pts[i].y - 3);
+            ctx.fillStyle = '#94a3b8'; ctx.font = '8px system-ui';
+            ctx.fillText(values[i].toFixed(1), pts[i].x - 6, pts[i].y + radius + 10);
+        }
+
+        // Q
+        ctx.beginPath(); ctx.arc(Q.x, Q.y, 8, 0, Math.PI * 2);
+        ctx.fillStyle = '#fbbf24'; ctx.fill();
+        ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#000'; ctx.font = 'bold 10px system-ui';
+        ctx.fillText('Q', Q.x + 11, Q.y - 5);
+
+        // Connections from Q to neighbors
+        for (const n of incidentTris) {
+            ctx.beginPath();
+            ctx.moveTo(Q.x, Q.y); ctx.lineTo(pts[n].x, pts[n].y);
+            ctx.strokeStyle = 'rgba(251,191,36,0.3)'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+        }
+
+        // Heatmap
+        drawHeatmap();
+
+        // Weights
+        updateWeightsDisplay(weights);
+
+        // Result
+        let result = 0;
+        for (let i = 0; i < pts.length; i++) result += weights[i] * values[i];
+        document.getElementById('interpResult').textContent =
+            `${method === 'simpson' ? 'Симпсон' : 'Билинейная'}: f̂(Q) = ${result.toFixed(3)}`;
+    }
+
+    function drawHeatmap() {
+        const tris = bruteForceDelaunay(pts);
+        const imgData = hctx.createImageData(Ww, Wh);
+        const data = imgData.data;
+        const minV = Math.min(...values);
+        const maxV = Math.max(...values);
+
+        for (let py = 0; py < Wh; py++) {
+            for (let px = 0; px < Ww; px++) {
+                const Q2 = { x: px, y: py };
+                let val = 0, found = false;
+
+                if (method === 'simpson') {
+                    const { weights } = computeSimpsonWeights(pts, tris, Q2);
+                    for (let i = 0; i < pts.length; i++) val += weights[i] * values[i];
+                } else {
+                    for (const t of tris) {
+                        const A = pts[t[0]], B = pts[t[1]], C = pts[t[2]];
+                        const { a, b, c } = barycentric(Q2, A, B, C);
+                        if (a >= -0.01 && b >= -0.01 && c >= -0.01) {
+                            val = a * values[t[0]] + b * values[t[1]] + c * values[t[2]];
+                            found = true; break;
+                        }
+                    }
+                }
+
+                if (!found) {
+                    let minD = Infinity, nearest = 0;
+                    for (let i = 0; i < pts.length; i++) {
+                        const d = dist2(pts[i], Q2);
+                        if (d < minD) { minD = d; nearest = i; }
+                    }
+                    val = values[nearest];
+                }
+
+                const norm = Math.max(0, Math.min(1, (val - minV) / (maxV - minV + 0.001)));
+                const idx = (py * Ww + px) * 4;
+                data[idx] = norm * 200;
+                data[idx + 1] = (1 - norm) * 100 + norm * 100;
+                data[idx + 2] = (1 - norm) * 200;
+                data[idx + 3] = 200;
+            }
+        }
+
+        hctx.putImageData(imgData, 0, 0);
+
+        // Overlay Delaunay edges
+        for (const t of tris) {
+            ctx.beginPath();
+            ctx.moveTo(pts[t[0]].x, pts[t[0]].y); ctx.lineTo(pts[t[1]].x, pts[t[1]].y); ctx.lineTo(pts[t[2]].x, pts[t[2]].y); ctx.closePath();
+            ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1; ctx.stroke();
+        }
+
+        // Overlay points
+        for (let i = 0; i < pts.length; i++) {
+            ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, 5, 0, Math.PI * 2);
+            ctx.fillStyle = '#f472b6'; ctx.fill();
+        }
+    }
+
+    function updateWeightsDisplay(weights) {
+        const container = document.getElementById('weightBars');
+        const labels = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        const maxW = Math.max(...weights);
+        let html = '';
+        for (let i = 0; i < pts.length; i++) {
+            if (weights[i] < 0.001) continue;
+            const width = (weights[i] / maxW) * 200;
+            const hue = 200 + weights[i] * 60;
+            html += `<div class="weight-bar">
+                <span class="name">${labels[i]}</span>
+                <span class="bar" style="width:${width}px;background:hsl(${hue},70%,65%);"></span>
+                <span class="value">${weights[i].toFixed(3)}</span>
+            </div>`;
+        }
+        container.innerHTML = html;
+    }
+
+    // Mouse handling
+    canvas.addEventListener('mousedown', e => {
+        const r = canvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) * W / r.width;
+        const y = (e.clientY - r.top) * H / r.height;
+        if ((x - Q.x) ** 2 + (y - Q.y) ** 2 < 400) draggingQ = true;
+    });
+    canvas.addEventListener('mousemove', e => {
+        if (!draggingQ) return;
+        const r = canvas.getBoundingClientRect();
+        Q.x = Math.max(20, Math.min(W - 20, (e.clientX - r.left) * W / r.width));
+        Q.y = Math.max(20, Math.min(H - 20, (e.clientY - r.top) * H / r.height));
+        drawMain();
+    });
+    canvas.addEventListener('mouseup', () => draggingQ = false);
+    canvas.addEventListener('mouseleave', () => draggingQ = false);
+
+    document.getElementById('randomBtn').onclick = () => {
+        pts = [];
+        for (let i = 0; i < 10; i++) {
+            pts.push({ x: 30 + Math.random() * (W - 60), y: 30 + Math.random() * (H - 60) });
+        }
+        values = pts.map(() => Math.random());
+        Q = { x: W / 2, y: H / 2 };
+        drawMain();
+    };
+
+    document.getElementById('showVoronoiBtn').onclick = () => {
+        showVoronoi = !showVoronoi;
+        document.getElementById('showVoronoiBtn').classList.toggle('active', showVoronoi);
+        drawMain();
+    };
+
+    document.querySelectorAll('.method-select button').forEach(btn => {
+        btn.onclick = () => {
+            method = btn.dataset.method;
+            document.querySelectorAll('.method-select button').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            drawMain();
+        };
+    });
+
+    // Initialize
+    pts = [];
+    for (let i = 0; i < 8; i++) {
+        pts.push({ x: 30 + Math.random() * (W - 60), y: 30 + Math.random() * (H - 60) });
+    }
+    values = pts.map(() => Math.random());
+    Q = { x: W / 2, y: H / 2 };
+    drawMain();
+    </script>
+</body>
+</html>

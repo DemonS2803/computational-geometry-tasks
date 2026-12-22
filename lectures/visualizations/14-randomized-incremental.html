@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Случайная инкрементальная оболочка — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .status { font-size: 0.9rem; padding: 0.5rem; background: #0f172a; border-radius: 6px; max-width: 700px; width: 100%; text-align: center; }
+        .stats { display: flex; gap: 1rem; max-width: 700px; width: 100%; }
+        .stats span { background: #0f172a; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; flex: 1; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Случайная инкрементальная выпуклая оболочка</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Случайная перестановка → инкрементальное добавление → конфликтные рёбра → видимая цепь. E[X] = O(n log n).</p>
+        <div class="controls">
+            <button id="randomBtn">🎲 25 точек</button>
+            <button id="startBtn">▶ Старт</button>
+            <button id="stepBtn">⏭ Шаг</button>
+        </div>
+        <div class="stats">
+            <span>Добавлено: <b id="added">0</b></span>
+            <span>Конфликт: <b id="conflict">0</b></span>
+            <span>Новых граней: <b id="newFaces">0</b></span>
+        </div>
+        <div class="status" id="status">Нажмите «Старт» для запуска</div>
+        <canvas id="canvas" width="700" height="400"></canvas>
+        <div class="info">
+            <div style="font-size:0.85rem;">
+                <b>Алгоритм:</b> 1) Случайный порядок точек. 2) Начальный симплекс.
+                3) Для каждой точки: найти конфликтующие грани (видимые), найти видимую цепь, создать новые грани.
+                <br><b>Backward analysis:</b> E[conflicts(i)] = O(1) → total O(n log n).
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+
+    let points = [];
+    let shuffled = [];
+    let current = 0;
+    let running = false;
+    let conflictCount = 0;
+    let newFaceCount = 0;
+    let animId = null;
+    let dragging = null;
+
+    // Simulated hull state (2D approximation for visualization)
+    let hullVertices = [];
+    let hullFaces = [];
+    let conflictFaces = [];
+    let newTriangles = [];
+    let lastAddedPoint = null;
+    let showConflict = false;
+    let showNew = false;
+
+    function cross(o, a, b) { return (a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x); }
+
+    function dist2(a, b) { return (a.x-b.x)**2+(a.y-b.y)**2; }
+
+    function computeHull(pts) {
+        if (pts.length < 3) return [...pts];
+        const sorted = [...pts].sort((a,b) => a.x-b.x || a.y-b.y);
+        const lower = [];
+        for (const p of sorted) {
+            while (lower.length >= 2 && cross(lower[lower.length-2], lower[lower.length-1], p) <= 0) lower.pop();
+            lower.push(p);
+        }
+        const upper = [];
+        for (let i = sorted.length-1; i >= 0; i--) {
+            const p = sorted[i];
+            while (upper.length >= 2 && cross(upper[upper.length-2], upper[upper.length-1], p) <= 0) upper.pop();
+            upper.push(p);
+        }
+        return [...lower.slice(0,-1), ...upper.slice(0,-1)];
+    }
+
+    // For visualization, we simulate the incremental process
+    function simulateStep() {
+        if (current >= shuffled.length) return;
+
+        const p = shuffled[current];
+        const oldHull = computeHull(shuffled.slice(0, current));
+        const newHull = computeHull(shuffled.slice(0, current+1));
+
+        // Find conflict: points in old hull but not in new (edges that got removed)
+        conflictFaces = [];
+        const oldSet = new Set(oldHull.map(h => `${h.x},${h.y}`));
+        const newSet = new Set(newHull.map(h => `${h.x},${h.y}`));
+
+        // Find removed edges
+        for (const h of oldHull) {
+            if (!newSet.has(`${h.x},${h.y}`)) {
+                conflictFaces.push(h);
+            }
+        }
+
+        // Find new triangles
+        newTriangles = [];
+        lastAddedPoint = p;
+        if (newHull.length >= 3) {
+            for (let i = 0; i < newHull.length; i++) {
+                newTriangles.push([newHull[i], newHull[(i+1)%newHull.length], p]);
+            }
+        }
+
+        hullVertices = newHull;
+        showConflict = true;
+        showNew = true;
+        setTimeout(() => { showConflict = false; showNew = false; }, 800);
+
+        conflictCount = conflictFaces.length;
+        newFaceCount = newTriangles.length;
+        current++;
+    }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX-r.left)*W/r.width, y: (c.clientY-r.top)*H/r.height };
+    }
+
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); for (let i = 0; i < points.length; i++) { if ((p.x-points[i].x)**2+(p.y-points[i].y)**2 < 400) { dragging = i; break; } } });
+    canvas.addEventListener('mousemove', e => { if (dragging === null) return; const p = getPos(e); points[dragging].x = Math.max(20,Math.min(W-20,p.x)); points[dragging].y = Math.max(20,Math.min(H-20,p.y)); if (!running) draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+
+    function init() {
+        points = [];
+        for (let i = 0; i < 25; i++) points.push({ x: 50+Math.random()*(W-100), y: 50+Math.random()*(H-100) });
+        shuffled = [...points].sort(() => Math.random()-0.5);
+        current = 0;
+        conflictCount = 0;
+        newFaceCount = 0;
+        hullVertices = [];
+        conflictFaces = [];
+        newTriangles = [];
+        lastAddedPoint = null;
+        showConflict = false;
+        showNew = false;
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        // Draw all points
+        for (let i = 0; i < points.length; i++) {
+            const p = points[i];
+            const isShuffled = shuffled.slice(0, current).includes(p);
+            const isLast = p === lastAddedPoint;
+            const isConflict = conflictFaces.includes(p);
+
+            let color = '#60a5fa', radius = 5;
+            if (isShuffled) { color = '#34d399'; radius = 6; }
+            if (isLast) { color = '#f472b6'; radius = 9; }
+            if (isConflict && showConflict) { color = '#f87171'; radius = 7; }
+
+            ctx.beginPath(); ctx.arc(p.x, p.y, radius, 0, Math.PI*2);
+            ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+        }
+
+        // Draw hull
+        if (hullVertices.length >= 3) {
+            ctx.beginPath();
+            ctx.moveTo(hullVertices[0].x, hullVertices[0].y);
+            for (let i = 1; i < hullVertices.length; i++) ctx.lineTo(hullVertices[i].x, hullVertices[i].y);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(52,211,153,0.1)'; ctx.fill();
+            ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.5; ctx.stroke();
+        }
+
+        // Draw conflict faces (removed)
+        if (showConflict && conflictFaces.length > 0 && lastAddedPoint) {
+            for (const cf of conflictFaces) {
+                ctx.beginPath(); ctx.moveTo(cf.x, cf.y); ctx.lineTo(lastAddedPoint.x, lastAddedPoint.y);
+                ctx.strokeStyle = 'rgba(248,113,113,0.5)'; ctx.lineWidth = 1.5; ctx.setLineDash([4,4]); ctx.stroke(); ctx.setLineDash([]);
+            }
+        }
+
+        // Draw new faces
+        if (showNew && newTriangles.length > 0) {
+            for (const tri of newTriangles) {
+                ctx.beginPath();
+                ctx.moveTo(tri[0].x, tri[0].y);
+                ctx.lineTo(tri[1].x, tri[1].y);
+                ctx.lineTo(tri[2].x, tri[2].y);
+                ctx.closePath();
+                ctx.fillStyle = 'rgba(167,139,250,0.08)'; ctx.fill();
+                ctx.strokeStyle = 'rgba(167,139,250,0.4)'; ctx.lineWidth = 1; ctx.stroke();
+            }
+        }
+
+        // Current point indicator
+        if (current < shuffled.length) {
+            const nextP = shuffled[current];
+            ctx.beginPath(); ctx.arc(nextP.x, nextP.y, 12, 0, Math.PI*2);
+            ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.5; ctx.setLineDash([3,3]); ctx.stroke(); ctx.setLineDash([]);
+        }
+
+        document.getElementById('added').textContent = current;
+        document.getElementById('conflict').textContent = conflictCount;
+        document.getElementById('newFaces').textContent = newFaceCount;
+        document.getElementById('status').textContent = current < shuffled.length
+            ? `Шаг ${current+1}/${shuffled.length}: добавляем (${shuffled[current].x.toFixed(0)}, ${shuffled[current].y.toFixed(0)})`
+            : `Готово! Добавлено ${current} точек. Всего конфликтов: ${conflictCount}, новых граней: ${newFaceCount}`;
+    }
+
+    function animate() {
+        if (!running || current >= shuffled.length) {
+            running = false;
+            document.getElementById('startBtn').textContent = '▶ Старт';
+            draw();
+            return;
+        }
+        simulateStep();
+        draw();
+        animId = setTimeout(() => requestAnimationFrame(animate), 600);
+    }
+
+    document.getElementById('randomBtn').onclick = () => { init(); draw(); };
+    document.getElementById('startBtn').onclick = () => {
+        if (running) { running = false; document.getElementById('startBtn').textContent = '▶ Старт'; return; }
+        if (current >= shuffled.length || shuffled.length === 0) init();
+        running = true;
+        document.getElementById('startBtn').textContent = '⏸ Пауза';
+        animate();
+    };
+    document.getElementById('stepBtn').onclick = () => {
+        running = false;
+        document.getElementById('startBtn').textContent = '▶ Старт';
+        simulateStep();
+        draw();
+    };
+
+    init();
+    draw();
+    </script>
+</body>
+</html>

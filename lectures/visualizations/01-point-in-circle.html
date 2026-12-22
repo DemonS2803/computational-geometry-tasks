@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Тест точки в окружности — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 1rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #94a3b8; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        .controls button.active { background: #2563eb; border-color: #3b82f6; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        .info .result { font-weight: bold; margin-top: 0.5rem; }
+        .info .inside { color: #34d399; }
+        .info .outside { color: #f87171; }
+        .info .on { color: #fbbf24; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Тест точки в окружности</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Перетаскивайте точки A, B, Q для исследования критерия пустой описанной окружности</p>
+        <div class="controls">
+            <label><input type="checkbox" id="showCircumcircle"> Описанная окружность</label>
+            <label><input type="checkbox" id="showTriangle" checked> Треугольник</label>
+            <button id="randomBtn">🎲 Случайные точки</button>
+            <button id="resetBtn">↺ Сбросить</button>
+        </div>
+        <canvas id="canvas" width="700" height="500"></canvas>
+        <div class="info">
+            <div>Окружность, заданная точками <span class="formula">A</span>, <span class="formula">B</span>, <span class="formula">C</span>:</div>
+            <div>Центр: <span id="center" class="formula">(—)</span></div>
+            <div>Радиус: <span id="radius" class="formula">(—)</span></div>
+            <hr style="border-color:#334155;margin:0.5rem 0;">
+            <div>Точка <span id="testPoint" class="formula">Q</span>:</div>
+            <div id="result" class="result">—</div>
+            <div style="margin-top:0.5rem;font-size:0.8rem;color:#64748b;">
+                Формула: <span class="formula">‖Q − c‖² &lt; r²</span> → внутри &nbsp;|&nbsp; 
+                <span class="formula">det =</span> <span id="detValue">—</span>
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const cx = W / 2, cy = H / 2;
+    const scale = 40;
+
+    const points = {
+        A: { x: cx - 120, y: cy + 80 },
+        B: { x: cx + 130, y: cy + 60 },
+        C: { x: cx - 20, y: cy - 140 },
+        Q: { x: cx + 30, y: cy - 40 }
+    };
+    let dragging = null;
+    let showCirc = false, showTri = true;
+
+    function toScreen(px, py) { return { x: px, y: py }; }
+    function det3(p, q, r) {
+        return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    }
+
+    function circumcenter(A, B, C) {
+        const D = 2 * ((A.x - C.x) * (B.y - A.y) - (A.x - B.x) * (A.y - C.y));
+        if (Math.abs(D) < 1e-10) return null;
+        const Ux = ((A.x*A.x + A.y*A.y) * (B.y - C.y) + (B.x*B.x + B.y*B.y) * (C.y - A.y) + (C.x*C.x + C.y*C.y) * (A.y - B.y)) / D;
+        const Uy = ((A.x*A.x + A.y*A.y) * (C.x - B.x) + (B.x*B.x + B.y*B.y) * (A.x - C.x) + (C.x*C.x + C.y*C.y) * (B.x - A.x)) / D;
+        return { x: Ux, y: Uy };
+    }
+
+    function dist2(a, b) { return (a.x-b.x)**2 + (a.y-b.y)**2; }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        // grid
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += scale) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += scale) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        const {A, B, C, Q} = points;
+        const cc = circumcenter(A, B, C);
+        const showCircEl = document.getElementById('showCircumcircle');
+        const showTriEl = document.getElementById('showTriangle');
+        showCirc = showCircEl.checked;
+        showTri = showTriEl.checked;
+
+        // Triangle
+        if (showTri) {
+            ctx.beginPath();
+            ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath();
+            ctx.fillStyle = 'rgba(96,165,250,0.08)'; ctx.fill();
+            ctx.strokeStyle = '#60a5fa'; ctx.lineWidth = 2; ctx.stroke();
+        }
+
+        // Circumcircle
+        if (showCirc && cc) {
+            const r2 = dist2(cc, A);
+            ctx.beginPath(); ctx.arc(cc.x, cc.y, Math.sqrt(r2), 0, 2*Math.PI);
+            ctx.strokeStyle = 'rgba(167,139,250,0.5)'; ctx.lineWidth = 1.5; ctx.setLineDash([6,4]); ctx.stroke(); ctx.setLineDash([]);
+        }
+
+        // Quadrilateral for det test (A,B,C,Q)
+        ctx.beginPath();
+        ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.lineTo(Q.x, Q.y); ctx.closePath();
+        ctx.strokeStyle = 'rgba(244,114,182,0.3)'; ctx.lineWidth = 1; ctx.setLineDash([3,3]); ctx.stroke(); ctx.setLineDash([]);
+
+        // Draw points
+        const names = ['A','B','C']; const colors = ['#60a5fa','#34d399','#a78bfa'];
+        ['A','B','C'].forEach((n,i) => {
+            const p = points[n];
+            ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, 2*Math.PI);
+            ctx.fillStyle = colors[i]; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui'; ctx.fillText(n, p.x+12, p.y-4);
+        });
+
+        // Q point
+        const q = points.Q;
+        const cc2 = circumcenter(A,B,C);
+        let status = '';
+        if (cc2) {
+            const r2 = dist2(cc2, A);
+            const d2 = dist2(cc2, Q);
+            if (Math.abs(d2 - r2) < 0.5) { status = 'on'; }
+            else if (d2 < r2) { status = 'inside'; }
+            else { status = 'outside'; }
+        } else { status = 'degenerate'; }
+
+        const qColor = status === 'inside' ? '#34d399' : status === 'outside' ? '#f87171' : status === 'on' ? '#fbbf24' : '#94a3b8';
+        ctx.beginPath(); ctx.arc(q.x, q.y, 8, 0, 2*Math.PI);
+        ctx.fillStyle = qColor; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui'; ctx.fillText('Q', q.x+12, q.y-4);
+
+        // Circle of influence: show color around Q based on status
+        if (cc2) {
+            ctx.beginPath(); ctx.arc(q.x, q.y, 5, 0, 2*Math.PI);
+            ctx.fillStyle = status === 'inside' ? 'rgba(52,211,153,0.3)' : 'rgba(248,113,113,0.3)';
+            ctx.fill();
+        }
+
+        // Update info
+        const detVal = det3(A, B, C) > 0 ? det3(B, C, Q) : -det3(B, C, Q);
+        document.getElementById('detValue').textContent = detVal.toFixed(1);
+        if (cc2) {
+            document.getElementById('center').textContent = `(${cc2.x.toFixed(1)}, ${cc2.y.toFixed(1)})`;
+            document.getElementById('radius').textContent = Math.sqrt(dist2(cc2, A)).toFixed(1);
+        } else {
+            document.getElementById('center').textContent = '— (вырожденный)';
+            document.getElementById('radius').textContent = '—';
+        }
+        document.getElementById('testPoint').textContent = `(${q.x.toFixed(0)}, ${q.y.toFixed(0)})`;
+
+        const resEl = document.getElementById('result');
+        if (status === 'inside') resEl.innerHTML = '<span class="inside">Q ВНУТРИ описанной окружности ABC</span>';
+        else if (status === 'outside') resEl.innerHTML = '<span class="outside">Q СНАРУЖИ описанной окружности ABC</span>';
+        else if (status === 'on') resEl.innerHTML = '<span class="on">Q на описанной окружности ABC</span>';
+        else resEl.textContent = 'Треугольник вырожден';
+    }
+
+    // Dragging
+    function getMousePos(e) {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = W / rect.width;
+        const scaleY = H / rect.height;
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+        return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
+    }
+    canvas.addEventListener('mousedown', e => { const p = getMousePos(e); for (const n of ['A','B','C','Q']) { if (dist2(p, points[n]) < 225) { dragging = n; break; } } });
+    canvas.addEventListener('mousemove', e => { if (!dragging) return; const p = getMousePos(e); points[dragging].x = p.x; points[dragging].y = p.y; draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+    canvas.addEventListener('touchstart', e => { e.preventDefault(); const p = getMousePos(e); for (const n of ['A','B','C','Q']) { if (dist2(p, points[n]) < 400) { dragging = n; break; } } }, {passive:false});
+    canvas.addEventListener('touchmove', e => { e.preventDefault(); if (!dragging) return; const p = getMousePos(e); points[dragging].x = p.x; points[dragging].y = p.y; draw(); }, {passive:false});
+    canvas.addEventListener('touchend', () => dragging = null);
+
+    // Buttons
+    document.getElementById('randomBtn').onclick = () => {
+        for (const n of ['A','B','C','Q']) { points[n].x = 60 + Math.random()*(W-120); points[n].y = 60 + Math.random()*(H-120); }
+        draw();
+    };
+    document.getElementById('resetBtn').onclick = () => {
+        points.A = { x: cx-120, y: cy+80 }; points.B = { x: cx+130, y: cy+60 };
+        points.C = { x: cx-20, y: cy-140 }; points.Q = { x: cx+30, y: cy-40 };
+        draw();
+    };
+
+    // Checkbox changes
+    document.getElementById('showCircumcircle').addEventListener('change', draw);
+    document.getElementById('showTriangle').addEventListener('change', draw);
+
+    draw();
+    </script>
+</body>
+</html>

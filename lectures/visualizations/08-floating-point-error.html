@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Ошибка с плавающей запятой — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
+        .controls label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #94a3b8; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .results { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; max-width: 700px; width: 100%; }
+        .result-card { background: #0f172a; border-radius: 8px; padding: 0.75rem; text-align: center; }
+        .result-card .label { color: #64748b; font-size: 0.75rem; margin-bottom: 0.3rem; }
+        .result-card .value { font-family: monospace; font-size: 1.1rem; }
+        .result-card .value.positive { color: #34d399; }
+        .result-card .value.negative { color: #f87171; }
+        .result-card .value.unknown { color: #fbbf24; }
+        .slider-row { display: flex; align-items: center; gap: 0.5rem; }
+        .slider-row input[type=range] { width: 150px; accent-color: #60a5fa; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Ошибка с плавающей запятой — фильтр ошибок</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">D = (ax−cx)(by−cy) − (ay−cy)(bx−cx). Изменяйте точки и наблюдайте за поведением FP-ошибки.</p>
+        <div class="controls">
+            <div class="slider-row">
+                <label>Масштаб:</label>
+                <input type="range" id="scaleSlider" min="-15" max="15" value="2">
+                <span id="scaleVal" style="font-family:monospace;color:#fbbf24;">10²</span>
+            </div>
+            <button id="degenerateBtn">⚠ Вырожденный случай</button>
+            <button id="randomBtn">🎲 Случайные</button>
+        </div>
+        <canvas id="canvas" width="700" height="400"></canvas>
+        <div class="results">
+            <div class="result-card">
+                <div class="label">Вычисленное D (FP)</div>
+                <div id="fpResult" class="value">—</div>
+            </div>
+            <div class="result-card">
+                <div class="label">Граница ошибки D</div>
+                <div id="errorBound" class="value">—</div>
+            </div>
+            <div class="result-card">
+                <div class="label">Результат фильтра</div>
+                <div id="filterResult" class="value">—</div>
+            </div>
+        </div>
+        <div class="info">
+            <div style="font-size:0.85rem;">
+                <b>Модель ошибки:</b> fl(a ○ b) = (a ○ b)(1 + δ), |δ| ≤ u, u = 2⁻⁵³ (binary64)
+            </div>
+            <div style="margin-top:0.3rem;">
+                <b>Фильтр:</b> Если |D̂| > D_err → ответ уверенный. Иначе → точная арифметика.
+            </div>
+            <div style="margin-top:0.5rem;font-size:0.8rem;color:#94a3b8;">
+                При масштабном приближении к 0 точки становятся коллинеарными в FP. 
+                Фильтр не может определить знак — нужен точный алгоритм.
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const cx = W/2, cy = H/2;
+
+    const scaleSlider = document.getElementById('scaleSlider');
+    let A = { x: 100, y: 250 }, B = { x: 300, y: 100 }, C = { x: 500, y: 300 };
+    let dragging = null;
+
+    function scalePoints(s) {
+        const m = Math.pow(10, s);
+        A = { x: cx + 100*m, y: cy + 100*m };
+        B = { x: cx + 200*m, y: cy - 200*m };
+        C = { x: cx + 300*m, y: cy + 100*m };
+    }
+
+    function orientationD(p, q, r) {
+        return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    }
+
+    function errorFilter(p, q, r) {
+        const ux = 2**-53;
+        const dx1 = q.x - p.x, dy1 = q.y - p.y;
+        const dx2 = r.x - p.x, dy2 = r.y - p.y;
+
+        const P = dx1 * dy2, Q = dy1 * dx2;
+        const E = P - Q;
+        const absP = Math.abs(P), absQ = Math.abs(Q);
+        const S = absP + absQ;
+        const D = 8 * ux * S;
+
+        return { E, D, sign: Math.abs(E) > D ? (E > 0 ? 1 : -1) : 0, absP, absQ, S };
+    }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX - r.left) * W / r.width, y: (c.clientY - r.top) * H / r.height };
+    }
+
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); for (const n of ['A','B','C']) { const pt = {[n]:eval(n)}; if ((p.x-pts[n].x)**2+(p.y-pts[n].y)**2 < 400) { dragging = n; break; } } });
+    // Simpler approach
+    const pts = { A, B, C };
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); for (const n of ['A','B','C']) { if ((p.x-pts[n].x)**2+(p.y-pts[n].y)**2 < 400) { dragging = n; break; } } });
+    canvas.addEventListener('mousemove', e => { if (!dragging) return; const p = getPos(e); pts[dragging].x = p.x; pts[dragging].y = p.y; draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+    canvas.addEventListener('touchstart', e => { e.preventDefault(); const p = getPos(e); for (const n of ['A','B','C']) { if ((p.x-pts[n].x)**2+(p.y-pts[n].y)**2 < 400) { dragging = n; break; } } }, {passive:false});
+    canvas.addEventListener('touchmove', e => { e.preventDefault(); if (!dragging) return; const p = getPos(e); pts[dragging].x = p.x; pts[dragging].y = p.y; draw(); }, {passive:false});
+    canvas.addEventListener('touchend', () => dragging = null);
+
+    scaleSlider.addEventListener('input', e => {
+        const v = parseInt(e.target.value);
+        document.getElementById('scaleVal').textContent = `10${toSuperscript(v)}`;
+        scalePoints(v);
+        draw();
+    });
+
+    document.getElementById('degenerateBtn').onclick = () => {
+        scaleSlider.value = -14;
+        scaleSlider.dispatchEvent(new Event('input'));
+    };
+
+    document.getElementById('randomBtn').onclick = () => {
+        scaleSlider.value = 2;
+        scaleSlider.dispatchEvent(new Event('input'));
+    };
+
+    function toSuperscript(n) { const s = { '-': '⁻', '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' }; return [...n].map(c => s[c] || c).join(''); }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        const {A: a, B: b, C: c} = pts;
+
+        // Line BC
+        const dx = b.x-a.x, dy = b.y-a.y;
+        const len = Math.sqrt(dx*dx+dy*dy);
+        ctx.beginPath();
+        ctx.moveTo(a.x-dx/len*300, a.y-dy/len*300);
+        ctx.lineTo(a.x+dx/len*300, a.y+dy/len*300);
+        ctx.strokeStyle = '#60a5fa'; ctx.lineWidth = 2; ctx.stroke();
+
+        // Half-planes
+        const D = orientationD(a, b, c);
+        const sign = D > 0 ? 1 : D < 0 ? -1 : 0;
+
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+        if (sign > 0) {
+            ctx.fillStyle = 'rgba(52,211,153,0.1)';
+            ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.lineTo(b.x+dy*2,b.y-dx*2); ctx.lineTo(a.x+dy*2,a.y-dx*2); ctx.closePath(); ctx.fill();
+        } else if (sign < 0) {
+            ctx.fillStyle = 'rgba(248,113,113,0.1)';
+            ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.lineTo(b.x-dy*2,b.y+dx*2); ctx.lineTo(a.x-dy*2,a.y+dx*2); ctx.closePath(); ctx.fill();
+        }
+        ctx.restore();
+
+        // Points
+        function drawPt(p, name, color) {
+            ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, Math.PI*2);
+            ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui';
+            ctx.fillText(name, p.x+12, p.y-5);
+        }
+        drawPt(a, 'A', '#60a5fa');
+        drawPt(b, 'B', '#34d399');
+
+        const cColor = sign > 0 ? '#34d399' : sign < 0 ? '#f87171' : '#fbbf24';
+        drawPt(c, 'C', cColor);
+
+        // Results
+        const result = errorFilter(a, b, c);
+        document.getElementById('fpResult').textContent = result.E.toFixed(4);
+        document.getElementById('fpResult').className = 'value ' + (result.E > 0 ? 'positive' : result.E < 0 ? 'negative' : 'unknown');
+        document.getElementById('errorBound').textContent = result.D.toFixed(6);
+
+        const frEl = document.getElementById('filterResult');
+        if (result.sign > 0) { frEl.textContent = '✓ D > 0 (влево)'; frEl.className = 'value positive'; }
+        else if (result.sign < 0) { frEl.textContent = '✓ D < 0 (вправо)'; frEl.className = 'value negative'; }
+        else { frEl.textContent = '? Неизвестно (нужна точная арифметика)'; frEl.className = 'value unknown'; }
+    }
+
+    draw();
+    </script>
+</body>
+</html>

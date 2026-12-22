@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Двойственность Вороного–Делоне — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .dual-view { display: flex; gap: 1rem; width: 100%; max-width: 700px; }
+        .dual-view canvas { flex: 1; }
+        .dual-label { text-align: center; font-size: 0.75rem; color: #64748b; margin-top: 4px; }
+        .highlight-panel { background: #0f172a; border-radius: 8px; padding: 0.75rem 1rem; font-size: 0.85rem; max-width: 700px; width: 100%; min-height: 3em; }
+        .highlight-panel .label { color: #64748b; font-size: 0.75rem; }
+        .legend { display: flex; gap: 1rem; font-size: 0.8rem; color: #94a3b8; flex-wrap: wrap; }
+        .legend span { display: flex; align-items: center; gap: 4px; }
+        .legend .line { width: 20px; height: 3px; display: inline-block; border-radius: 1px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Двойственность: диаграмма Вороного ↔ триангуляция Делоне</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Два представления одного объекта. Перетаскивайте точки — оба отображения обновляются.</p>
+        <div class="controls">
+            <button id="randomBtn">🎲 Случайные</button>
+            <button id="highlightBtn">🔦 Подсветка</button>
+            <label style="display:flex;align-items:center;gap:0.5rem;font-size:0.85rem;color:#94a3b8;cursor:pointer;">
+                <input type="checkbox" id="showCircles"> Окружности
+            </label>
+        </div>
+        <div class="dual-view">
+            <div>
+                <canvas id="canvasDel" width="350" height="400"></canvas>
+                <div class="dual-label">Триангуляция Делоне</div>
+            </div>
+            <div>
+                <canvas id="canvasVor" width="350" height="400"></canvas>
+                <div class="dual-label">Диаграмма Вороного</div>
+            </div>
+        </div>
+        <div class="highlight-panel">
+            <div class="label">Выделенный треугольник → ячейка Вороного:</div>
+            <span id="highlightInfo">Наведите на треугольник</span>
+        </div>
+        <div class="legend">
+            <span><span class="line" style="background:#60a5fa"></span> Рёбра Делоне</span>
+            <span><span class="line" style="background:#f472b6"></span> Рёбра Вороного</span>
+            <span><span class="line" style="background:#fbbf24"></span> Перпендикуляр (двойственность)</span>
+            <span><span class="line" style="background:#34d399"></span> Окружность Делоне</span>
+        </div>
+        <div class="info">
+            <div><span class="formula">ребро Вороного ↔ ребро Делоне</span> — взаимно однозначно</div>
+            <div style="margin-top:0.3rem;"><span class="formula">вершина Вороного (степень 3) ↔ треугольник Делоне</span> = центр описанной окружности</div>
+            <div style="margin-top:0.3rem;font-size:0.85rem;color:#94a3b8;">
+                Рёбра Вороного лежат на серединных перпендикулярах к рёбрам Делоне.
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const delCanvas = document.getElementById('canvasDel');
+    const dctx = delCanvas.getContext('2d');
+    const vorCanvas = document.getElementById('canvasVor');
+    const vctx = vorCanvas.getContext('2d');
+    const W = delCanvas.width, H = delCanvas.height;
+    const Wv = vorCanvas.width, Hv = vorCanvas.height;
+
+    let pts = [];
+    let highlightedTri = -1;
+    let dragging = -1;
+
+    function cross2(a, b, c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); }
+    function dist2(a, b) { return (a.x - b.x) ** 2 + (a.y - b.y) ** 2; }
+
+    function circumcenter(A, B, C) {
+        const D = 2 * (A.x * (B.y - C.y) + B.x * (C.y - A.y) + C.x * (A.y - B.y));
+        if (Math.abs(D) < 1e-10) return null;
+        const ux = ((A.x ** 2 + A.y ** 2) * (B.y - C.y) + (B.x ** 2 + B.y ** 2) * (C.y - A.y) + (C.x ** 2 + C.y ** 2) * (A.y - B.y)) / D;
+        const uy = ((A.x ** 2 + A.y ** 2) * (C.x - B.x) + (B.x ** 2 + B.y ** 2) * (A.x - C.x) + (C.x ** 2 + C.y ** 2) * (B.x - A.x)) / D;
+        return { x: ux, y: uy };
+    }
+
+    function bruteForceDelaunay(pts) {
+        const n = pts.length;
+        if (n < 3) return [];
+        const tris = [];
+        for (let i = 0; i < n; i++) {
+            for (let j = i + 1; j < n; j++) {
+                for (let k = j + 1; k < n; k++) {
+                    let empty = true;
+                    for (let m = 0; m < n; m++) {
+                        if (m === i || m === j || m === k) continue;
+                        const cc = circumcenter(pts[i], pts[j], pts[k]);
+                        if (cc && dist2(cc, pts[m]) < dist2(cc, pts[i]) - 1e-6) { empty = false; break; }
+                    }
+                    if (empty && cross2(pts[i], pts[j], pts[k]) > 0) tris.push([i, j, k]);
+                }
+            }
+        }
+        return tris;
+    }
+
+    function computeVoronoiCells(pts) {
+        const n = pts.length;
+        const cells = [];
+        const margin = 10;
+
+        for (let i = 0; i < n; i++) {
+            let cell = [
+                { x: margin, y: margin }, { x: Wv - margin, y: margin },
+                { x: Wv - margin, y: Hv - margin }, { x: margin, y: Hv - margin }
+            ];
+
+            for (let j = 0; j < n; j++) {
+                if (i === j) continue;
+                const mx = (pts[i].x + pts[j].x) / 2;
+                const my = (pts[i].y + pts[j].y) / 2;
+                const nx = pts[j].x - pts[i].x;
+                const ny = pts[j].y - pts[i].y;
+
+                const newCell = [];
+                for (let v = 0; v < cell.length; v++) {
+                    const curr = cell[v];
+                    const next = cell[(v + 1) % cell.length];
+                    const currSide = nx * (curr.x - mx) + ny * (curr.y - my) <= 0;
+                    const nextSide = nx * (next.x - mx) + ny * (next.y - my) <= 0;
+
+                    if (currSide) newCell.push(curr);
+                    if (currSide !== nextSide) {
+                        const dx = next.x - curr.x, dy = next.y - curr.y;
+                        const denom = dx * nx + dy * ny;
+                        if (Math.abs(denom) > 1e-10) {
+                            const t = ((mx - curr.x) * nx + (my - curr.y) * ny) / denom;
+                            newCell.push({ x: curr.x + t * dx, y: curr.y + t * dy });
+                        }
+                    }
+                }
+                cell = newCell;
+                if (cell.length < 3) break;
+            }
+            cells.push(cell.length >= 3 ? cell : null);
+        }
+        return cells;
+    }
+
+    function drawGrid(ctx, w, h) {
+        ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < w; x += 30) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+        for (let y = 0; y < h; y += 30) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    }
+
+    function drawDelaunay() {
+        drawGrid(dctx, W, H);
+        const tris = bruteForceDelaunay(pts);
+        const showCircles = document.getElementById('showCircles').checked;
+
+        for (let i = 0; i < tris.length; i++) {
+            const t = tris[i];
+            const A = pts[t[0]], B = pts[t[1]], C = pts[t[2]];
+
+            ctx.beginPath();
+            ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath();
+            ctx.fillStyle = i === highlightedTri ? 'rgba(251,191,36,0.15)' : 'rgba(96,165,250,0.06)';
+            ctx.fill();
+
+            if (showCircles && i === highlightedTri) {
+                const cc = circumcenter(A, B, C);
+                if (cc) {
+                    const r = Math.hypot(A.x - cc.x, A.y - cc.y);
+                    ctx.beginPath(); ctx.arc(cc.x, cc.y, r, 0, Math.PI * 2);
+                    ctx.strokeStyle = 'rgba(251,191,36,0.4)'; ctx.lineWidth = 2; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+                }
+            }
+        }
+
+        // Edges
+        const edgeSet = new Set();
+        for (const t of tris) {
+            for (let e = 0; e < 3; e++) {
+                const a = Math.min(t[e], t[(e + 1) % 3]), b = Math.max(t[e], t[(e + 1) % 3]);
+                const key = `${a},${b}`;
+                if (edgeSet.has(key)) continue;
+                edgeSet.add(key);
+                const onHighlight = highlightedTri >= 0 && tris[highlightedTri].includes(a) && tris[highlightedTri].includes(b);
+                ctx.beginPath();
+                ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y);
+                ctx.strokeStyle = onHighlight ? '#fbbf24' : '#60a5fa';
+                ctx.lineWidth = onHighlight ? 3 : 2; ctx.stroke();
+            }
+        }
+
+        // Vertices
+        const labels = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        for (let i = 0; i < pts.length; i++) {
+            ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, 6, 0, Math.PI * 2);
+            ctx.fillStyle = '#60a5fa'; ctx.fill();
+            ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 9px system-ui';
+            ctx.fillText(labels[i] || i.toString(), pts[i].x + 9, pts[i].y - 5);
+        }
+    }
+
+    function drawVoronoi() {
+        drawGrid(vctx, Wv, Hv);
+        const tris = bruteForceDelaunay(pts);
+        const cells = computeVoronoiCells(pts);
+        const showCircles = document.getElementById('showCircles').checked;
+
+        // Voronoi cells
+        for (let i = 0; i < cells.length; i++) {
+            if (!cells[i]) continue;
+            ctx.beginPath();
+            ctx.moveTo(cells[i][0].x, cells[i][0].y);
+            for (let j = 1; j < cells[i].length; j++) ctx.lineTo(cells[i][j].x, cells[i][j].y);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(244,114,182,0.05)'; ctx.fill();
+            ctx.strokeStyle = i === highlightedTri ? '#fbbf24' : '#f472b6';
+            ctx.lineWidth = i === highlightedTri ? 3 : 1.5; ctx.stroke();
+        }
+
+        // Voronoi vertices = circumcenters
+        for (let t = 0; t < tris.length; t++) {
+            const tri = tris[t];
+            const cc = circumcenter(pts[tri[0]], pts[tri[1]], pts[tri[2]]);
+            if (cc) {
+                ctx.beginPath(); ctx.arc(cc.x, cc.y, 5, 0, Math.PI * 2);
+                ctx.fillStyle = t === highlightedTri ? '#fbbf24' : '#34d399';
+                ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1.5; ctx.stroke();
+
+                // Perpendicular bisector from Delone edge to Voronoi vertex
+                if (t === highlightedTri) {
+                    const A = pts[tri[0]], B = pts[tri[1]];
+                    const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+                    const dx = B.x - A.x, dy = B.y - A.y;
+                    const len = Math.hypot(dx, dy);
+                    if (len > 0) {
+                        const perpX = -dy / len * 40, perpY = dx / len * 40;
+                        ctx.beginPath();
+                        ctx.moveTo(mx - perpX, my - perpY);
+                        ctx.lineTo(mx + perpX, my + perpY);
+                        ctx.strokeStyle = 'rgba(251,191,36,0.5)';
+                        ctx.lineWidth = 2; ctx.setLineDash([5, 3]); ctx.stroke(); ctx.setLineDash([]);
+                    }
+                }
+            }
+        }
+
+        // Points (pink)
+        const labels = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        for (let i = 0; i < pts.length; i++) {
+            ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, 6, 0, Math.PI * 2);
+            ctx.fillStyle = '#f472b6'; ctx.fill();
+            ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 9px system-ui';
+            ctx.fillText(labels[i] || i.toString(), pts[i].x + 9, pts[i].y - 5);
+        }
+    }
+
+    function draw() {
+        drawDelaunay();
+        drawVoronoi();
+
+        const info = document.getElementById('highlightInfo');
+        if (highlightedTri >= 0 && highlightedTri < bruteForceDelaunay(pts).length) {
+            const t = bruteForceDelaunay(pts)[highlightedTri];
+            const cc = circumcenter(pts[t[0]], pts[t[1]], pts[t[2]]);
+            const r = cc ? Math.hypot(pts[t[0]].x - cc.x, pts[t[0]].y - cc.y) : 0;
+            info.innerHTML = `△<span class="formula">${t[0]}${t[1]}${t[2]}</span> → вершина Вороного <span class="formula">(${cc ? cc.x.toFixed(0) : '—'}, ${cc ? cc.y.toFixed(0) : '—'})</span>, R = <span class="formula">${r.toFixed(0)}</span>`;
+        } else {
+            info.innerHTML = 'Наведите на треугольник';
+        }
+    }
+
+    // Mouse handling
+    delCanvas.addEventListener('mousedown', e => {
+        const r = delCanvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) * W / r.width;
+        const y = (e.clientY - r.top) * H / r.height;
+        dragging = -1;
+        for (let i = 0; i < pts.length; i++) {
+            if ((x - pts[i].x) ** 2 + (y - pts[i].y) ** 2 < 400) { dragging = i; break; }
+        }
+    });
+    delCanvas.addEventListener('mousemove', e => {
+        const r = delCanvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) * W / r.width;
+        const y = (e.clientY - r.top) * H / r.height;
+
+        if (dragging < 0) {
+            const tris = bruteForceDelaunay(pts);
+            let found = -1;
+            for (let i = 0; i < tris.length; i++) {
+                const t = tris[i];
+                const A = pts[t[0]], B = pts[t[1]], C = pts[t[2]];
+                if (cross2(A, B, C) > 0) {
+                    const s = (A.y - C.y) * (x - C.x) + (C.x - A.x) * (y - C.y);
+                    const t2 = (C.y - B.y) * (x - C.x) + (B.x - C.x) * (y - C.y);
+                    const denom = (A.y - C.y) * (B.x - C.x) + (C.x - A.x) * (B.y - C.y);
+                    if (denom > 0 && s > -10 && t2 > -10 && (s + t2) < denom + 10) { found = i; break; }
+                }
+            }
+            if (found !== highlightedTri) { highlightedTri = found; draw(); }
+        }
+
+        if (dragging >= 0) {
+            pts[dragging].x = Math.max(20, Math.min(W - 20, x));
+            pts[dragging].y = Math.max(20, Math.min(H - 20, y));
+            highlightedTri = -1;
+            draw();
+        }
+    });
+    delCanvas.addEventListener('mouseup', () => { dragging = -1; });
+    delCanvas.addEventListener('mouseleave', () => { dragging = -1; highlightedTri = -1; draw(); });
+
+    document.getElementById('randomBtn').onclick = () => {
+        highlightedTri = -1;
+        pts = [];
+        for (let i = 0; i < 10; i++) {
+            pts.push({ x: 30 + Math.random() * (W - 60), y: 30 + Math.random() * (H - 60) });
+        }
+        draw();
+    };
+
+    document.getElementById('highlightBtn').onclick = () => {
+        const tris = bruteForceDelaunay(pts);
+        highlightedTri = (highlightedTri + 1) % tris.length;
+        draw();
+    };
+
+    // Initialize
+    pts = [];
+    for (let i = 0; i < 10; i++) {
+        pts.push({ x: 30 + Math.random() * (W - 60), y: 30 + Math.random() * (H - 60) });
+    }
+    draw();
+    </script>
+</body>
+</html>

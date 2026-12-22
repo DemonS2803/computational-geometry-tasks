@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Пересечение полуплоскостей (стек) — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .stack-view { background: #0f172a; border-radius: 8px; padding: 0.75rem 1rem; font-family: monospace; font-size: 0.85rem; max-width: 700px; width: 100%; min-height: 2.4em; }
+        .stack-view .label { color: #64748b; font-size: 0.75rem; }
+        .stack-item { display: inline; color: #60a5fa; }
+        .stack-item.current { color: #fbbf24; font-weight: bold; }
+        .speed-control { display: flex; align-items: center; gap: 0.5rem; }
+        .speed-control input[type=range] { width: 100px; accent-color: #60a5fa; }
+        .mode-select { display: flex; gap: 0.5rem; align-items: center; }
+        .mode-select button { background: #1e293b; border: 1px solid #334155; color: #94a3b8; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 0.8rem; }
+        .mode-select button.active { background: #2563eb; color: #fff; border-color: #3b82f6; }
+        .dual-view { display: flex; gap: 1rem; width: 100%; max-width: 700px; }
+        .dual-view canvas { flex: 1; }
+        .dual-label { text-align: center; font-size: 0.75rem; color: #64748b; margin-top: 4px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Пересечение полуплоскостей (стековый алгоритм)</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Сортировка по углу нормали, сканирование стеком — аналог Graham scan. Два прохода.</p>
+        <div class="controls">
+            <div class="mode-select">
+                <button class="active" data-n="8">N=8</button>
+                <button data-n="12">N=12</button>
+                <button data-n="16">N=16</button>
+            </div>
+            <button id="randomBtn">🎲 Случайные</button>
+            <button id="startBtn">▶ Старт</button>
+            <button id="stepBtn">⏭ Шаг</button>
+            <div class="speed-control">
+                <label>Скорость:</label>
+                <input type="range" id="speedSlider" min="1" max="20" value="8">
+            </div>
+        </div>
+        <div class="dual-view">
+            <div>
+                <canvas id="canvasMain" width="350" height="450"></canvas>
+                <div class="dual-label">Пересечение полуплоскостей</div>
+            </div>
+            <div>
+                <canvas id="canvasDual" width="350" height="450"></canvas>
+                <div class="dual-label">Нормали (на окружности)</div>
+            </div>
+        </div>
+        <div class="stack-view">
+            <div class="label">Стек:</div>
+            <span id="stackDisplay">—</span>
+        </div>
+        <div class="info">
+            <div>Этап: <span class="formula" id="stage">Ожидание запуска</span></div>
+            <div style="margin-top:0.3rem;font-size:0.85rem;color:#94a3b8;">
+                Каждая полуплоскость: n<sub>x</sub>·x + n<sub>y</sub>·y ≥ c. Сортируем по углу нормали. Стек: тройка — det &lt; 0 и нормали сонаправлены → pop.
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvasMain');
+    const ctx = canvas.getContext('2d');
+    const dc = document.getElementById('canvasDual');
+    const dctx = dc.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const Wd = dc.width, Hd = dc.height;
+
+    let N = 8;
+    let halfplanes = [];
+    let sorted = [];
+    let stack = [];
+    let steps = [];
+    let currentStep = 0;
+    let running = false;
+    let animTimer = null;
+    let dragging = -1;
+
+    function ang(n) { return Math.atan2(n.ny, n.nx); }
+    function cross2D(a, b) { return a.nx * b.ny - a.ny * b.nx; }
+
+    // Half-plane: n.nx * x + n.ny * y >= c
+    // Line: n.nx * x + n.ny * y = c
+    function hpToLine(hp) {
+        const len = Math.hypot(hp.nx, hp.ny);
+        if (len < 1e-10) return null;
+        // Point on line: closest to origin
+        const px = hp.c * hp.nx / (len * len);
+        const py = hp.c * hp.ny / (len * len);
+        return { px, py, nx: hp.nx, ny: hp.ny, dx: -hp.ny / len, dy: hp.nx / len };
+    }
+
+    function intersect(l1, l2) {
+        const A1 = l1.dy, B1 = -l1.dx, C1 = A1 * l1.px + B1 * l1.py;
+        const A2 = l2.dy, B2 = -l2.dx, C2 = A2 * l2.px + B2 * l2.py;
+        const det = A1 * B2 - A2 * B1;
+        if (Math.abs(det) < 1e-10) return null;
+        return { x: (C1 * B2 - C2 * B1) / det, y: (A1 * C2 - A2 * C1) / det };
+    }
+
+    function generateSteps(hps) {
+        const s = [];
+        const hpsSorted = hps.slice().sort((a, b) => ang(a) - ang(b));
+        s.push({ type: 'sorted', desc: 'Сортируем полуплоскости по углу нормали' });
+
+        const st = [];
+        for (let i = 0; i < hpsSorted.length; i++) {
+            const hp = hpsSorted[i];
+            if (st.length < 2) {
+                st.push(hp);
+                s.push({ type: 'push_first', pushed: hp, st: [...st], desc: `Добавляем HP${i + 1} в стек` });
+            } else {
+                const top = st[st.length - 1];
+                const mid = st[st.length - 2];
+                // Time of 3-way intersection: Cramer's rule
+                // System: a1*x + b1*y + c1 = t; a2*x + b2*y + c2 = t; a3*x + b3*y + c3 = t
+                // det3 = det(a1,b1,-1; a2,b2,-1; a3,b3,-1) = n1x(n2y - n3y) + n2x(n3y - n1y) + n3x(n1y - n2y)
+                const denom = mid.nx * (top.ny - hp.ny) + top.nx * (hp.ny - mid.ny) + hp.nx * (mid.ny - top.ny);
+                // Numerator: det(mid_nx, mid_ny, mid_c; top_nx, top_ny, top_c; hp_nx, hp_ny, hp_c)
+                const num = mid.nx * (top.ny * hp.c - top.c * hp.ny)
+                          - mid.ny * (top.nx * hp.c - top.c * hp.nx)
+                          + mid.c  * (top.nx * hp.ny - top.ny * hp.nx);
+                const t = denom !== 0 ? num / denom : 0;
+
+                // Check if normals are co-oriented (all three in one half-plane)
+                // All consecutive pairwise cross products should be positive
+                const cr1 = cross2D(mid, top);
+                const cr2 = cross2D(top, hp);
+                const coOriented = cr1 > 1e-6 && cr2 > 1e-6 && (cr1 + cr2) < Math.PI;
+
+                if (t < 0 && coOriented) {
+                    const popped = st.pop();
+                    s.push({ type: 'pop', popped, st: [...st], top3: [mid, top, hp], t: t.toFixed(3), desc: `Pop: t=${t.toFixed(3)}<0, сонаправлены — HP исчезает` });
+                    i--;
+                } else {
+                    st.push(hp);
+                    s.push({ type: 'push_first', pushed: hp, st: [...st], t: t.toFixed(3), desc: `Добавляем HP${i + 1}: t=${t.toFixed(3)}${t >= 0 ? ' ≥ 0' : ' < 0 (но не сонаправлены)'}` });
+                }
+            }
+        }
+
+        // Second pass
+        s.push({ type: 'second_pass_start', desc: '⏩ Второй проход (для замкнутости)' });
+        const st2 = [...st];
+        for (let i = 0; i < st.length; i++) {
+            const hp = st[i];
+            if (st2.length < 3) {
+                st2.push(hp);
+                s.push({ type: 'push_second', pushed: hp, st: [...st2], desc: `2-й проход: добавляем HP${i + 1}` });
+            } else {
+                const top = st2[st2.length - 1];
+                const mid = st2[st2.length - 2];
+                const denom = mid.nx * (top.ny - hp.ny) + top.nx * (hp.ny - mid.ny) + hp.nx * (mid.ny - top.ny);
+                const num = mid.nx * (top.ny * hp.c - top.c * hp.ny)
+                          - mid.ny * (top.nx * hp.c - top.c * hp.nx)
+                          + mid.c  * (top.nx * hp.ny - top.ny * hp.nx);
+                const t = denom !== 0 ? num / denom : 0;
+                if (t < 0) {
+                    const popped = st2.pop();
+                    s.push({ type: 'pop_second', popped, st: [...st2], t: t.toFixed(3), desc: `2-й проход: Pop t=${t.toFixed(3)} < 0` });
+                    i--;
+                } else {
+                    st2.push(hp);
+                    s.push({ type: 'push_second', pushed: hp, st: [...st2], t: t.toFixed(3), desc: `2-й проход: добавляем HP${i + 1}: t=${t.toFixed(3)}` });
+                }
+            }
+        }
+        s.push({ type: 'done', hull: st2, desc: `Готово! Пересечение: ${st2.length} полуплоскостей` });
+        return s;
+    }
+
+    function generateHalfplanes(n) {
+        const hps = [];
+        const margin = 50;
+        const cx = W / 2, cy = H / 2;
+        const maxR = Math.min(W, H) / 2 - margin;
+        for (let i = 0; i < n; i++) {
+            const a = 2 * Math.PI * i / n + (Math.random() - 0.5) * 0.3;
+            const nx = Math.cos(a);
+            const ny = Math.sin(a);
+            const c = maxR * (0.5 + Math.random() * 0.4);
+            hps.push({ nx, ny, c, id: i });
+        }
+        return hps;
+    }
+
+    function drawMain() {
+        ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 30) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 30) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+        if (sorted.length === 0) return;
+
+        // Determine status
+        let isInStack = false, isTop3 = false;
+        if (currentStep > 0 && steps[currentStep - 1]) {
+            const last = steps[currentStep - 1];
+            if ((last.type === 'done' || last.type === 'push_second' || last.type === 'second_pass_start') && last.hull) {
+                isInStack = true; // check below per-item
+            }
+            if (steps[currentStep] && steps[currentStep].top3) {
+                isTop3 = true;
+            }
+        }
+
+        for (let i = 0; i < sorted.length; i++) {
+            const hp = sorted[i];
+            const line = hpToLine(hp);
+            if (!line) continue;
+
+            const inHull = steps[currentStep] && steps[currentStep].hull && steps[currentStep].hull.includes(hp);
+            const inCurrentHull = steps[currentStep - 1] && steps[currentStep - 1].hull && steps[currentStep - 1].hull.includes(hp);
+            const onHull = inHull || inCurrentHull;
+            const isTop3Item = steps[currentStep] && steps[currentStep].top3 && steps[currentStep].top3.includes(hp);
+
+            ctx.beginPath();
+            ctx.moveTo(line.px - line.dx * 800, line.py - line.dy * 800);
+            ctx.lineTo(line.px + line.dx * 800, line.py + line.dy * 800);
+            ctx.strokeStyle = isTop3Item ? '#fbbf24' : (onHull ? '#34d399' : 'rgba(96,165,250,0.45)');
+            ctx.lineWidth = isTop3Item ? 3 : (onHull ? 2.5 : 1.5);
+            ctx.stroke();
+
+            // Arrow
+            const arrowLen = 15;
+            ctx.beginPath();
+            ctx.moveTo(line.px, line.py);
+            ctx.lineTo(line.px + line.nx * arrowLen, line.py + line.ny * arrowLen);
+            ctx.strokeStyle = isTop3Item ? '#fbbf24' : 'rgba(96,165,250,0.5)';
+            ctx.lineWidth = 1; ctx.stroke();
+        }
+
+        // Draw hull
+        const hull = (steps[currentStep] && steps[currentStep].hull) || (steps[currentStep - 1] && steps[currentStep - 1].hull);
+        if (hull && hull.length >= 3) {
+            const lines = hull.map(h => hpToLine(h)).filter(Boolean);
+            const verts = [];
+            for (let i = 0; i < lines.length; i++) {
+                const j = (i + 1) % lines.length;
+                const p = intersect(lines[i], lines[j]);
+                if (p) verts.push(p);
+            }
+            if (verts.length >= 3) {
+                ctx.beginPath();
+                ctx.moveTo(verts[0].x, verts[0].y);
+                for (let i = 1; i < verts.length; i++) ctx.lineTo(verts[i].x, verts[i].y);
+                ctx.closePath();
+                ctx.fillStyle = 'rgba(52,211,153,0.12)'; ctx.fill();
+                ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.5; ctx.stroke();
+                verts.forEach(v => {
+                    ctx.beginPath(); ctx.arc(v.x, v.y, 5, 0, Math.PI * 2);
+                    ctx.fillStyle = '#34d399'; ctx.fill();
+                });
+            }
+        } else if (stack.length >= 2) {
+            const lines = stack.map(h => hpToLine(h)).filter(Boolean);
+            const verts = [];
+            for (let i = 0; i < lines.length; i++) {
+                const j = (i + 1) % lines.length;
+                const p = intersect(lines[i], lines[j]);
+                if (p) verts.push(p);
+            }
+            if (verts.length >= 2) {
+                ctx.beginPath();
+                ctx.moveTo(verts[0].x, verts[0].y);
+                for (let i = 1; i < verts.length; i++) ctx.lineTo(verts[i].x, verts[i].y);
+                ctx.strokeStyle = 'rgba(251,191,36,0.6)'; ctx.lineWidth = 2;
+                ctx.setLineDash([4, 4]); ctx.stroke(); ctx.setLineDash([]);
+            }
+        }
+
+        // Dragging indicator
+        if (dragging >= 0 && dragging < halfplanes.length) {
+            const line = hpToLine(halfplanes[dragging]);
+            if (line) {
+                ctx.beginPath(); ctx.arc(line.px, line.py, 6, 0, Math.PI * 2);
+                ctx.fillStyle = '#f472b6'; ctx.fill();
+            }
+        }
+    }
+
+    function drawDual() {
+        dctx.fillStyle = '#1e293b'; dctx.fillRect(0, 0, Wd, Hd);
+        const cx = Wd / 2, cy = Hd / 2, r = 120;
+        dctx.beginPath(); dctx.arc(cx, cy, r, 0, Math.PI * 2);
+        dctx.strokeStyle = '#334155'; dctx.lineWidth = 1; dctx.stroke();
+        dctx.beginPath(); dctx.moveTo(cx - r - 10, cy); dctx.lineTo(cx + r + 10, cy); dctx.stroke();
+        dctx.beginPath(); dctx.moveTo(cx, cy - r - 10); dctx.lineTo(cx, cy + r + 10); dctx.stroke();
+
+        const sortedSet = new Set(sorted);
+        const sortedOrder = sorted.map((h, i) => ({ hp: h, i }));
+        const hull = steps[currentStep] && steps[currentStep].hull
+            ? steps[currentStep].hull
+            : (steps[currentStep - 1] && steps[currentStep - 1].hull);
+
+        for (let i = 0; i < halfplanes.length; i++) {
+            const hp = halfplanes[i];
+            const a = ang(hp);
+            const px = cx + r * Math.cos(a);
+            const py = cy + r * Math.sin(a);
+
+            const inOrder = sortedOrder.find(s => s.hp === hp);
+            const inHull = hull && hull.includes(hp);
+            const isTop3 = steps[currentStep] && steps[currentStep].top3 && steps[currentStep].top3.includes(hp);
+
+            let color = '#60a5fa';
+            if (isTop3) color = '#fbbf24';
+            else if (inHull) color = '#34d399';
+            else if (inOrder) color = '#64748b';
+
+            dctx.beginPath(); dctx.arc(px, py, 6, 0, Math.PI * 2);
+            dctx.fillStyle = color; dctx.fill();
+            dctx.strokeStyle = '#0f172a'; dctx.lineWidth = 2; dctx.stroke();
+
+            dctx.fillStyle = '#fff'; dctx.font = 'bold 9px system-ui';
+            dctx.fillText(inOrder ? `HP${inOrder.i + 1}` : `HP${i + 1}`, px + 10, py - 4);
+
+            const arrowLen = 30;
+            dctx.beginPath(); dctx.moveTo(px, py);
+            dctx.lineTo(px + hp.nx * arrowLen, py + hp.ny * arrowLen);
+            dctx.strokeStyle = color; dctx.lineWidth = 1.5; dctx.stroke();
+        }
+
+        if (sorted.length > 1) {
+            dctx.strokeStyle = 'rgba(96,165,250,0.4)'; dctx.lineWidth = 1;
+            for (let i = 0; i < sorted.length - 1; i++) {
+                const a = ang(sorted[i]), b = ang(sorted[i + 1]);
+                dctx.beginPath();
+                dctx.moveTo(cx + r * Math.cos(a), cy + r * Math.sin(a));
+                dctx.lineTo(cx + r * Math.cos(b), cy + r * Math.sin(b));
+                dctx.stroke();
+            }
+        }
+    }
+
+    function draw() {
+        drawMain();
+        drawDual();
+        const sd = document.getElementById('stackDisplay');
+        if (stack.length === 0) {
+            const last = steps[currentStep - 1];
+            sd.innerHTML = last && last.st && last.st.length > 0
+                ? last.st.map((h, i) => `<span class="stack-item">${h.id + 1}</span>`).join(' → ')
+                : '—';
+        } else {
+            sd.innerHTML = stack.map((h, i) => `<span class="stack-item${i === stack.length - 1 ? ' current' : ''}">HP${h.id + 1}</span>`).join(' → ');
+        }
+        document.getElementById('stage').textContent = currentStep > 0 && currentStep <= steps.length ? steps[currentStep - 1].desc : 'Ожидание запуска';
+    }
+
+    // Mouse handling
+    canvas.addEventListener('mousedown', e => {
+        const r = canvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) * W / r.width;
+        const y = (e.clientY - r.top) * H / r.height;
+        dragging = -1;
+        for (let i = 0; i < halfplanes.length; i++) {
+            const line = hpToLine(halfplanes[i]);
+            if (line && Math.hypot(x - line.px, y - line.py) < 20) { dragging = i; break; }
+        }
+    });
+    canvas.addEventListener('mousemove', e => {
+        if (dragging < 0) return;
+        const r = canvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) * W / r.width;
+        const y = (e.clientY - r.top) * H / r.height;
+        const hp = halfplanes[dragging];
+        const line = hpToLine(hp);
+        if (!line) return;
+        // Project drag point onto the line direction
+        const t = (x - line.px) * line.dx + (y - line.py) * line.dy;
+        const newPx = line.px + line.dx * t;
+        const newPy = line.py + line.dy * t;
+        const newC = hp.nx * newPx + hp.ny * newPy;
+        halfplanes[dragging] = { ...hp, c: newC, id: hp.id };
+        if (!running && currentStep > 0) { reset(); draw(); }
+    });
+    canvas.addEventListener('mouseup', () => dragging = -1);
+    canvas.addEventListener('mouseleave', () => dragging = -1);
+
+    function reset() {
+        running = false; currentStep = 0; stack = []; steps = [];
+        if (animTimer) clearTimeout(animTimer);
+        document.getElementById('startBtn').textContent = '▶ Старт';
+    }
+
+    document.getElementById('randomBtn').onclick = () => {
+        reset();
+        halfplanes = generateHalfplanes(N);
+        sorted = [];
+        draw();
+    };
+
+    document.querySelectorAll('.mode-select button').forEach(btn => {
+        btn.onclick = () => {
+            document.querySelectorAll('.mode-select button').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            N = parseInt(btn.dataset.n);
+            reset();
+            halfplanes = generateHalfplanes(N);
+            draw();
+        };
+    });
+
+    document.getElementById('startBtn').onclick = () => {
+        if (running) { running = false; document.getElementById('startBtn').textContent = '▶ Старт'; return; }
+        if (halfplanes.length === 0) halfplanes = generateHalfplanes(N);
+        reset();
+        sorted = halfplanes.slice().sort((a, b) => ang(a) - ang(b));
+        steps = generateSteps(sorted);
+        running = true;
+        document.getElementById('startBtn').textContent = '⏸ Пауза';
+        animate();
+    };
+
+    document.getElementById('stepBtn').onclick = () => {
+        if (running) { running = false; document.getElementById('startBtn').textContent = '▶ Старт'; }
+        if (currentStep < steps.length) {
+            const step = steps[currentStep];
+            if (step.type === 'pop' && stack.length > 0) stack.pop();
+            else if (step.type === 'push_first') stack.push(step.pushed);
+            currentStep++;
+            draw();
+        }
+    };
+
+    function animate() {
+        if (!running) return;
+        const speed = document.getElementById('speedSlider').value;
+        const delay = 600 / speed;
+        if (currentStep < steps.length) {
+            const step = steps[currentStep];
+            if (step.type === 'pop' && stack.length > 0) stack.pop();
+            else if (step.type === 'push_first') stack.push(step.pushed);
+            currentStep++;
+            draw();
+            animTimer = setTimeout(() => requestAnimationFrame(animate), delay);
+        } else {
+            running = false;
+            document.getElementById('startBtn').textContent = '▶ Старт';
+        }
+    }
+
+    halfplanes = generateHalfplanes(N);
+    draw();
+    </script>
+</body>
+</html>

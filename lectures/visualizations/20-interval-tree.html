@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Дерево интервалов — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .stats { font-size: 0.85rem; color: #94a3b8; max-width: 700px; width: 100%; display: flex; gap: 1rem; flex-wrap: wrap; }
+        .stats span { background: #0f172a; padding: 4px 10px; border-radius: 4px; }
+        .range-inputs { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; justify-content: center; }
+        .range-inputs label { color: #94a3b8; font-size: 0.85rem; }
+        .range-inputs input { width: 60px; background: #0f172a; border: 1px solid #475569; color: #e2e8f0; padding: 4px 6px; border-radius: 4px; font-size: 0.85rem; text-align: center; }
+        .status { font-size: 0.85rem; color: #fbbf24; text-align: center; max-width: 700px; width: 100%; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Дерево интервалов (Interval Tree)</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Поиск пересекающихся интервалов и прямоугольников. O(log n + k).</p>
+        <div class="controls">
+            <button id="randomBtn">🎲 12 интервалов</button>
+            <button id="searchBtn">🔍 Найти пересечения</button>
+        </div>
+        <div class="range-inputs">
+            <label>Запрос: [</label>
+            <input type="number" id="qStart" placeholder="start" step="10">
+            <label>—</label>
+            <input type="number" id="qEnd" placeholder="end" step="10">
+            <label>]</label>
+        </div>
+        <canvas id="canvas" width="700" height="300"></canvas>
+        <div class="stats">
+            <span>Интервалов: <b id="totalInt">0</b></span>
+            <span>Пересечений: <b id="intersect">0</b></span>
+            <span>Время: <b id="queryTime">0</b> мкс</span>
+        </div>
+        <div class="status" id="status">Кликните по холсту или нажмите «Найти пересечения»</div>
+        <canvas id="treeCanvas" width="700" height="200"></canvas>
+        <div class="info">
+            <div style="font-size:0.85rem;">
+                <b>Дерево интервалов:</b> BST по midpoint'ам. Каждый узел хранит max endpoint в поддереве.
+                <br><b>Интервалы:</b> центральный — в узле, левый — в левом потомке, правый — в правом.
+                <br><b>Поиск:</b> если запрос пересекает центральный — добавить. Идём влево, если max ≥ query.start.
+            </div>
+            <hr style="border-color:#334155;margin:0.5rem 0;">
+            <div style="font-size:0.85rem;">
+                Построение: <span class="formula">O(n log n)</span>, Запрос: <span class="formula">O(log n + k)</span>, Память: <span class="formula">O(n)</span>
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуизации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const treeCanvas = document.getElementById('treeCanvas');
+    const tCtx = treeCanvas.getContext('2d');
+    const TW = treeCanvas.width, TH = treeCanvas.height;
+
+    let intervals = [];
+    let intervalTree = null;
+    let resultIntervals = [];
+    let clickPos = null;
+
+    function intersects(a, b) { return a.start <= b.end && b.start <= a.end; }
+    function dist(a, b) { return Math.abs(a - b); }
+
+    class IntervalNode {
+        constructor(interval) {
+            this.interval = interval;
+            this.mid = (interval.start + interval.end) / 2;
+            this.maxEnd = interval.end;
+            this.left = null;
+            this.right = null;
+            this.low = [];  // intervals with start < mid and end >= mid (overlap left)
+            this.high = []; // intervals with end > mid and start <= mid (overlap right)
+        }
+    }
+
+    function buildIntervalTree(ints, depth = 0) {
+        if (ints.length === 0) return null;
+        const sorted = [...ints].sort((a, b) => a.start - b.start);
+        const mid = Math.floor(sorted.length / 2);
+        const interval = sorted[mid];
+        const node = new IntervalNode(interval);
+
+        const leftInts = sorted.slice(0, mid);
+        const rightInts = sorted.slice(mid + 1);
+
+        for (const it of sorted) {
+            if (it === interval) continue;
+            if (it.start < node.mid && it.end >= node.mid) node.low.push(it);
+            if (it.end > node.mid && it.start <= node.mid) node.high.push(it);
+        }
+
+        // Update maxEnd
+        for (const it of leftInts) node.maxEnd = Math.max(node.maxEnd, it.end);
+        for (const it of rightInts) node.maxEnd = Math.max(node.maxEnd, it.end);
+        for (const it of node.low) node.maxEnd = Math.max(node.maxEnd, it.end);
+        for (const it of node.high) node.maxEnd = Math.max(node.maxEnd, it.end);
+
+        node.left = buildIntervalTree(leftInts, depth + 1);
+        node.right = buildIntervalTree(rightInts, depth + 1);
+
+        return node;
+    }
+
+    function searchIntervalTree(node, query, results) {
+        if (!node) return;
+        // Check central interval
+        if (intersects(node.interval, query)) results.push(node.interval);
+        // Check left subtree if it might have overlaps
+        if (node.left && node.left.maxEnd >= query.start) {
+            searchIntervalTree(node.left, query, results);
+        }
+        // Check high list (stored overlaps)
+        for (const it of node.high) {
+            if (intersects(it, query) && !results.includes(it)) results.push(it);
+        }
+        // Check right subtree
+        if (node.right && query.end >= (node.right.interval ? node.right.interval.start : -Infinity)) {
+            searchIntervalTree(node.right, query, results);
+        }
+    }
+
+    // Coordinate mapping
+    function toCanvasX(val) {
+        return 60 + (val / 100) * (W - 120);
+    }
+
+    let selectedInterval = null;
+
+    canvas.addEventListener('click', e => {
+        const r = canvas.getBoundingClientRect();
+        const cx = ((e.clientX - r.left) / r.width) * W;
+        const val = (cx - 60) / (W - 120) * 100;
+        clickPos = val;
+
+        const query = { start: val - 5, end: val + 5 };
+        resultIntervals = [];
+        searchIntervalTree(intervalTree, query, resultIntervals);
+
+        document.getElementById('qStart').value = query.start.toFixed(0);
+        document.getElementById('qEnd').value = query.end.toFixed(0);
+
+        draw();
+        drawTree();
+    });
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+
+        // Background
+        ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 25) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+        // X axis
+        const axisY = H - 30;
+        ctx.beginPath(); ctx.moveTo(40, axisY); ctx.lineTo(W - 20, axisY);
+        ctx.strokeStyle = '#475569'; ctx.lineWidth = 2; ctx.stroke();
+
+        // Axis labels
+        ctx.fillStyle = '#64748b'; ctx.font = '9px system-ui';
+        for (let v = 0; v <= 100; v += 10) {
+            const cx = toCanvasX(v);
+            ctx.fillText(v, cx - 4, axisY + 15);
+            ctx.beginPath(); ctx.moveTo(cx, axisY); ctx.lineTo(cx, axisY + 5);
+            ctx.strokeStyle = '#475569'; ctx.lineWidth = 1; ctx.stroke();
+        }
+
+        // Draw intervals
+        for (const it of intervals) {
+            const x1 = toCanvasX(it.start);
+            const x2 = toCanvasX(it.end);
+            const y1 = 30 + (it.start % 5) * 22;
+            const y2 = y1 + 16;
+            const isResult = resultIntervals.includes(it);
+            const isSelected = selectedInterval === it;
+
+            ctx.fillStyle = isResult ? 'rgba(251,191,36,0.25)' : (isSelected ? 'rgba(167,139,250,0.2)' : 'rgba(96,165,250,0.15)');
+            ctx.strokeStyle = isResult ? '#fbbf24' : (isSelected ? '#a78bfa' : 'rgba(96,165,250,0.5)');
+            ctx.lineWidth = isResult ? 2.5 : 1.5;
+
+            ctx.beginPath();
+            ctx.roundRect(x1, y1, x2 - x1, y2 - y1, 3);
+            ctx.fill(); ctx.stroke();
+
+            // End markers
+            ctx.beginPath(); ctx.arc(x1, (y1+y2)/2, 3, 0, Math.PI*2);
+            ctx.fillStyle = isResult ? '#fbbf24' : '#60a5fa'; ctx.fill();
+            ctx.beginPath(); ctx.arc(x2, (y1+y2)/2, 3, 0, Math.PI*2);
+            ctx.fill();
+        }
+
+        // Draw query
+        if (clickPos !== null) {
+            const qx1 = toCanvasX(clickPos - 5);
+            const qx2 = toCanvasX(clickPos + 5);
+            ctx.fillStyle = 'rgba(248,113,113,0.1)';
+            ctx.fillRect(qx1, 10, qx2 - qx1, H - 40);
+            ctx.strokeStyle = 'rgba(248,113,113,0.5)'; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
+            ctx.strokeRect(qx1, 10, qx2 - qx1, H - 40);
+            ctx.setLineDash([]);
+        }
+
+        document.getElementById('totalInt').textContent = intervals.length;
+        document.getElementById('intersect').textContent = resultIntervals.length;
+    }
+
+    function drawTree() {
+        tCtx.clearRect(0, 0, TW, TH);
+        tCtx.fillStyle = '#0f172a'; tCtx.fillRect(0, 0, TW, TH);
+
+        if (!intervalTree) return;
+        drawTreeNode(intervalTree, TW/2, 10, TW, 0);
+    }
+
+    function drawTreeNode(node, x, y, width, depth) {
+        if (!node || depth > 6) return;
+        const boxW = Math.min(100, width * 0.6);
+        const boxH = 30;
+
+        const isResult = resultIntervals.includes(node.interval);
+
+        // Box
+        tCtx.fillStyle = isResult ? 'rgba(251,191,36,0.2)' : 'rgba(96,165,250,0.1)';
+        tCtx.strokeStyle = isResult ? '#fbbf24' : 'rgba(96,165,250,0.5)';
+        tCtx.lineWidth = 1.5;
+        tCtx.beginPath();
+        tCtx.roundRect(x - boxW/2, y, boxW, boxH, 4);
+        tCtx.fill(); tCtx.stroke();
+
+        // Label
+        tCtx.fillStyle = isResult ? '#fbbf24' : '#e2e8f0';
+        tCtx.font = 'bold 9px system-ui';
+        tCtx.textAlign = 'center';
+        tCtx.fillText(`[${node.interval.start.toFixed(0)},${node.interval.end.toFixed(0)}]`, x, y + 12);
+        tCtx.fillText(`mid=${node.mid.toFixed(0)}`, x, y + 24);
+
+        // Children
+        const childY = y + boxH + 20;
+        if (node.left) {
+            const lx = x - width * 0.25;
+            tCtx.beginPath(); ctx.moveTo(x, y + boxH); ctx.lineTo(lx + boxW/2, childY);
+            tCtx.strokeStyle = 'rgba(167,139,250,0.3)'; ctx.lineWidth = 1; ctx.stroke();
+            drawTreeNode(node.left, lx, childY, width * 0.5, depth + 1);
+        }
+        if (node.right) {
+            const rx = x + width * 0.25;
+            tCtx.beginPath(); ctx.moveTo(x, y + boxH); ctx.lineTo(rx - boxW/2, childY);
+            tCtx.strokeStyle = 'rgba(167,139,250,0.3)'; ctx.lineWidth = 1; ctx.stroke();
+            drawTreeNode(node.right, rx, childY, width * 0.5, depth + 1);
+        }
+
+        // High list
+        if (node.high.length > 0) {
+            tCtx.fillStyle = 'rgba(244,114,182,0.6)';
+            tCtx.font = '7px system-ui';
+            tCtx.textAlign = 'left';
+            const hl = node.high.slice(0, 2).map(it => `[${it.start.toFixed(0)},${it.end.toFixed(0)}]`).join(', ');
+            tCtx.fillText(`high: ${hl}`, x + boxW/2 + 5, y + boxH/2 + 3);
+        }
+
+        tCtx.textAlign = 'start';
+    }
+
+    document.getElementById('searchBtn').onclick = () => {
+        const qStart = parseFloat(document.getElementById('qStart').value) || 0;
+        const qEnd = parseFloat(document.getElementById('qEnd').value) || 100;
+        if (qStart > qEnd) { alert('start должен быть < end'); return; }
+
+        const start = performance.now();
+        resultIntervals = [];
+        searchIntervalTree(intervalTree, { start: qStart, end: qEnd }, resultIntervals);
+        const elapsed = performance.now() - start;
+        document.getElementById('queryTime').textContent = elapsed.toFixed(1);
+
+        clickPos = (qStart + qEnd) / 2;
+        selectedInterval = null;
+
+        document.getElementById('status').textContent = resultIntervals.length > 0
+            ? `Найдено пересечений: ${resultIntervals.length}`
+            : 'Нет пересечений';
+        draw();
+        drawTree();
+    };
+
+    document.getElementById('randomBtn').onclick = () => {
+        intervals = [];
+        for (let i = 0; i < 12; i++) {
+            const start = Math.floor(Math.random() * 60 + 5);
+            const end = Math.floor(start + Math.random() * 25 + 8);
+            intervals.push({ start: Math.min(start, 95), end: Math.min(end, 100) });
+        }
+        intervalTree = buildIntervalTree(intervals);
+        resultIntervals = [];
+        clickPos = null;
+        selectedInterval = null;
+        draw();
+        drawTree();
+    };
+
+    // Initialize
+    intervals = [];
+    for (let i = 0; i < 12; i++) {
+        const start = Math.floor(Math.random() * 60 + 5);
+        const end = Math.floor(start + Math.random() * 25 + 8);
+        intervals.push({ start: Math.min(start, 95), end: Math.min(end, 100) });
+    }
+    intervalTree = buildIntervalTree(intervals);
+    draw();
+    drawTree();
+    </script>
+</body>
+</html>

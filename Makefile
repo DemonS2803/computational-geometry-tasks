@@ -45,7 +45,10 @@ task_tests = $(sort $(wildcard $(TEST_ROOT)/$(1)/input*.txt))
 
 .PHONY: all cpp java py test clean help \
         $(foreach t,$(TASKS),cpp-$(t) java-$(t) py-$(t) test-$(t)) \
-        get-tests get-tests-clean
+        get-tests get-tests-clean \
+        test-F test-G test-H test-I test-FGHI \
+        gen-tests-FGHI java-compiled \
+        fg gg hh ii
 
 all: cpp java py
 
@@ -194,3 +197,70 @@ help:
 clean:
 	rm -rf build target
 	find $(PY_DIR) -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+
+# =====================================================================
+#  Задачи F, G, H, I — Java-решения + Python-раннер
+# =====================================================================
+
+# Скомпилированные классы задач F-G-H-I
+COMPILED_JAVA := src/main/java/compiled
+F_JAVA_SRC    := src/main/java/ru/yandex/practicum/taskF/TaskF.java
+G_JAVA_SRC    := src/main/java/ru/yandex/practicum/taskG/TaskG.java
+H_JAVA_SRC    := src/main/java/ru/yandex/practicum/taskH/TaskH.java
+I_JAVA_SRC    := src/main/java/ru/yandex/practicum/taskI/TaskI.java
+
+# Тесты для F-G-H-I (Python runner)
+TEST_RUNNER   := tools/run_task_tests.py
+
+# Сборка Java-решений F-G-H-I
+java-compiled: $(COMPILED_JAVA)
+
+$(COMPILED_JAVA): $(F_JAVA_SRC) $(G_JAVA_SRC) $(H_JAVA_SRC) $(I_JAVA_SRC)
+	mkdir -p $(COMPILED_JAVA)
+	javac -d $(COMPILED_JAVA) $(F_JAVA_SRC) $(G_JAVA_SRC) $(H_JAVA_SRC) $(I_JAVA_SRC) \
+		2>&1 | tail -5
+	@echo "Java compiled: $(COMPILED_JAVA)"
+
+# Генерация тестов для F-G-H-I
+gen-tests-FGHI:
+	$(PYTHON) tools/gen_task_tests.py --tasks F G H I --seed 42
+
+# Тесты F-G-H-I через Python-раннер (Java compile + run)
+test-F: java-compiled
+	$(PYTHON) $(TEST_RUNNER) F
+
+test-G: java-compiled
+	$(PYTHON) $(TEST_RUNNER) G
+
+test-H: java-compiled
+	$(PYTHON) $(TEST_RUNNER) H
+
+test-I: java-compiled
+	$(PYTHON) $(TEST_RUNNER) I
+
+# Все задачи F-G-H-I
+test-FGHI: java-compiled
+	$(PYTHON) $(TEST_RUNNER) F G H I
+
+# Комбинированные цели
+fg: test-F
+gg: test-G
+hh: test-H
+ii: test-I
+
+help:
+	@echo "Цели:"
+	@echo "  make all | make cpp | make java | make py  — сборка/проверка"
+	@echo "  make test                                  — все тесты (cpp+java+py)"
+	@echo "  make test-<task>                           — тесты задачи на всех языках"
+	@echo "  make cpp-<task> | java-<task> | py-<task>  — тесты задачи на одном языке"
+	@echo ""
+	@echo "Задачи (TASKS): $(TASKS)"
+	@echo ""
+	@echo "Цели для задач F, G, H, I:"
+	@echo "  make test-F  | test-G  | test-H  | test-I       — тесты одной задачи"
+	@echo "  make test-FGHI                           — все F-G-H-I"
+	@echo "  make gen-tests-FGHI                      — перегенерировать тесты"
+	@echo "  make java-compiled                       — скомпилировать Java-решения F-G-H-I"
+	@echo ""
+	@echo "  make fg | gg | hh | ii  — короткие алиасы

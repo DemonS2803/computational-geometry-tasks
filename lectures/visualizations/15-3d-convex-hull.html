@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>3D выпуклая оболочка — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .stats { display: flex; gap: 0.75rem; max-width: 700px; width: 100%; }
+        .stats span { background: #0f172a; padding: 4px 10px; border-radius: 4px; font-size: 0.85rem; flex: 1; text-align: center; }
+        .slider-row { display: flex; align-items: center; gap: 0.5rem; max-width: 700px; width: 100%; }
+        .slider-row label { color: #94a3b8; font-size: 0.85rem; min-width: 60px; }
+        .slider-row input { flex: 1; accent-color: #3b82f6; }
+        .slider-row span { color: #fbbf24; font-size: 0.85rem; min-width: 40px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Интерактивная 3D выпуклая оболочка</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Вращение мышью • Формула Эйлера: V − E + F = 2</p>
+        <div class="controls">
+            <button id="randomBtn">🎲 15 точек</button>
+            <button id="sphereBtn">⚪ Сфера</button>
+            <button id="cubeBtn">📦 Куб + центры</button>
+        </div>
+        <div class="slider-row">
+            <label>Точки:</label>
+            <input type="range" id="pointSlider" min="4" max="40" value="15">
+            <span id="pointCount">15</span>
+        </div>
+        <div class="slider-row">
+            <label>Размер:</label>
+            <input type="range" id="sizeSlider" min="40" max="150" value="100">
+            <span id="sizeVal">100</span>
+        </div>
+        <canvas id="canvas" width="550" height="450"></canvas>
+        <div class="stats">
+            <span>Вершин (V): <b id="vCount">0</b></span>
+            <span>Рёбер (E): <b id="eCount">0</b></span>
+            <span>Граней (F): <b id="fCount">0</b></span>
+            <span>V − E + F: <b id="eulerResult">0</b></span>
+        </div>
+        <div class="info">
+            <div>Формула Эйлера: <span class="formula">V − E + F = 2</span> (для выпуклого многогранника)</div>
+            <hr style="border-color:#334155;margin:0.5rem 0;">
+            <div style="font-size:0.85rem;">
+                <b>3D Convex Hull:</b> алгоритм инициализирует тетраэдр, затем инкрементально добавляет точки.
+                Каждая новая точка находит видимые грани, удаляет их, создаёт новые треугольники с точкой.
+                <br><b>Фасеты:</b> нижние грани (ориентированные вниз) — это проекция Delaunay.
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+
+    let pts = [];
+    let faces = []; // each face: {v: [i0,i1,i2], normal: [nx,ny,nz], area}
+    let edges = []; // unique edges
+    let rotX = 0.5, rotY = 0.3;
+    let dragging = false, lastMX = 0, lastMY = 0;
+    let pointSize = 100;
+
+    function rand3D() {
+        return {
+            x: (Math.random() - 0.5) * 2,
+            y: (Math.random() - 0.5) * 2,
+            z: (Math.random() - 0.5) * 2
+        };
+    }
+
+    function cross3(a, b) { return { x: a.y*b.z-a.z*b.y, y: a.z*b.x-a.x*b.z, z: a.x*b.y-a.y*b.x }; }
+    function dot3(a, b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+    function sub3(a, b) { return { x: a.x-b.x, y: a.y-b.y, z: a.z-b.z }; }
+    function scale3(v, s) { return { x: v.x*s, y: v.y*s, z: v.z*s }; }
+    function len3(v) { return Math.sqrt(v.x*v.x+v.y*v.y+v.z*v.z); }
+    function normalize3(v) { const l = len3(v); return l < 1e-10 ? {x:0,y:0,z:0} : {x:v.x/l,y:v.y/l,z:v.z/l}; }
+
+    function rotateX(v, a) {
+        const c = Math.cos(a), s = Math.sin(a);
+        return { x: v.x, y: v.y*c - v.z*s, z: v.y*s + v.z*c };
+    }
+    function rotateY(v, a) {
+        const c = Math.cos(a), s = Math.sin(a);
+        return { x: v.x*c + v.z*s, y: v.y, z: -v.x*s + v.z*c };
+    }
+
+    function project3(v) {
+        const r = rotateX(v, rotX);
+        const r2 = rotateY(r, rotY);
+        const scale = 150 / (2.5 - r2.z * 0.3);
+        return {
+            x: W/2 + r2.x * scale,
+            y: H/2 - r2.y * scale,
+            z: r2.z
+        };
+    }
+
+    // Simple 3D convex hull: incremental algorithm
+    function computeHull3D(points) {
+        if (points.length < 4) return [];
+
+        // Find initial tetrahedron
+        let base = [0, 1, 2, 3];
+        // Ensure non-degenerate
+        let a = points[base[0]], b = points[base[1]], c = points[base[2]], d = points[base[3]];
+        const e1 = sub3(b, a), e2 = sub3(c, a), e3 = sub3(d, a);
+        const vol = dot3(e1, cross3(e2, e3));
+        if (Math.abs(vol) < 1e-10) {
+            // Try other combinations
+            for (let i = 0; i < points.length - 3 && Math.abs(vol) < 1e-10; i++) {
+                base = [0, 1, 2, i+3];
+                a = points[base[0]]; b = points[base[1]]; c = points[base[2]]; d = points[base[3]];
+                const e1 = sub3(b, a), e2 = sub3(c, a), e3 = sub3(d, a);
+                vol = dot3(e1, cross3(e2, e3));
+            }
+            if (Math.abs(vol) < 1e-10) return [];
+        }
+
+        let hullFaces = [];
+        function addFace(i0, i1, i2) {
+            const n = normalize3(cross3(sub3(points[i1], points[i0]), sub3(points[i2], points[i0])));
+            hullFaces.push({ v: [i0, i1, i2], normal: n, outward: true });
+        }
+        // Determine orientation using centroid
+        const centroid = { x: 0, y: 0, z: 0 };
+        for (const p of points) { centroid.x += p.x; centroid.y += p.y; centroid.z += p.z; }
+        centroid.x /= points.length; centroid.y /= points.length; centroid.z /= points.length;
+
+        addFace(base[0], base[1], base[2]);
+        addFace(base[0], base[2], base[3]);
+        addFace(base[0], base[3], base[1]);
+        addFace(base[1], base[3], base[2]);
+
+        // Orient outward
+        for (const f of hullFaces) {
+            const cm = { x: (points[f.v[0]].x+points[f.v[1]].x+points[f.v[2]].x)/3,
+                         y: (points[f.v[0]].y+points[f.v[1]].y+points[f.v[2]].y)/3,
+                         z: (points[f.v[0]].z+points[f.v[1]].z+points[f.v[2]].z)/3 };
+            const toCentroid = sub3(centroid, cm);
+            if (dot3(f.normal, toCentroid) > 0) {
+                f.normal = scale3(f.normal, -1);
+            }
+        }
+
+        // Incrementally add points
+        for (let pi = 4; pi < points.length; pi++) {
+            const p = points[pi];
+            const visible = [];
+            const boundary = [];
+            for (let fi = 0; fi < hullFaces.length; fi++) {
+                const f = hullFaces[fi];
+                const cm = { x: (points[f.v[0]].x+points[f.v[1]].x+points[f.v[2]].x)/3,
+                             y: (points[f.v[0]].y+points[f.v[1]].y+points[f.v[2]].y)/3,
+                             z: (points[f.v[0]].z+points[f.v[1]].z+points[f.v[2]].z)/3 };
+                const toP = sub3(p, cm);
+                if (dot3(f.normal, toP) > 0) {
+                    visible.push(fi);
+                    for (let e = 0; e < 3; e++) {
+                        const a2 = f.v[e], b2 = f.v[(e+1)%3];
+                        boundary.push([a2, b2]);
+                    }
+                }
+            }
+            // Remove visible faces
+            const visibleSet = new Set(visible);
+            hullFaces = hullFaces.filter((_, i) => !visibleSet.has(i));
+            // Find boundary edges (appear only once)
+            const edgeCount = {};
+            for (const [a2, b2] of boundary) {
+                const key = `${Math.min(a2,b2)}_${Math.max(a2,b2)}`;
+                edgeCount[key] = (edgeCount[key] || 0) + 1;
+            }
+            const bEdges = [];
+            for (const [a2, b2] of boundary) {
+                const key = `${Math.min(a2,b2)}_${Math.max(a2,b2)}`;
+                if (edgeCount[key] === 1) bEdges.push([a2, b2]);
+            }
+            // Create new faces
+            for (const [a2, b2] of bEdges) {
+                addFace(a2, b2, pi);
+            }
+        }
+
+        return hullFaces;
+    }
+
+    function computeEdges(faceList) {
+        const edgeSet = {};
+        for (const f of faceList) {
+            for (let i = 0; i < 3; i++) {
+                const a = f.v[i], b = f.v[(i+1)%3];
+                const key = `${Math.min(a,b)}_${Math.max(a,b)}`;
+                if (!edgeSet[key]) edgeSet[key] = [a, b];
+            }
+        }
+        return Object.values(edgeSet);
+    }
+
+    function generatePoints(type, count) {
+        pts = [];
+        if (type === 'sphere') {
+            for (let i = 0; i < count; i++) {
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                const r = 1.2;
+                pts.push({ x: r*Math.sin(phi)*Math.cos(theta), y: r*Math.sin(phi)*Math.sin(theta), z: r*Math.cos(phi) });
+            }
+        } else if (type === 'cube') {
+            const s = 1.0;
+            const corners = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+            for (const c of corners) pts.push({ x: c[0]*s, y: c[1]*s, z: c[2]*s });
+            // Add centers of faces
+            const faces3 = [[s,0,0],[-s,0,0],[0,s,0],[0,-s,0],[0,0,s],[0,0,-s]];
+            for (const f of faces3) pts.push({ x: f[0]*s*0.5, y: f[1]*s*0.5, z: f[2]*s*0.5 });
+            while (pts.length < count) pts.push(rand3D());
+            pts = pts.slice(0, count);
+        } else {
+            for (let i = 0; i < count; i++) pts.push(rand3D());
+        }
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        faces = computeHull3D(pts);
+        edges = computeEdges(faces);
+
+        // Sort faces by average Z for painter's algorithm
+        const sortedFaces = faces.map(f => {
+            const avgZ = (pts[f.v[0]].z + pts[f.v[1]].z + pts[f.v[2]].z) / 3;
+            return { face: f, avgZ };
+        }).sort((a, b) => b.avgZ - a.avgZ);
+
+        // Draw faces
+        for (const { face: f, avgZ } of sortedFaces) {
+            const p0 = project3(pts[f.v[0]]), p1 = project3(pts[f.v[1]]), p2 = project3(pts[f.v[2]]);
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(p1.x, p1.y);
+            ctx.lineTo(p2.x, p2.y);
+            ctx.closePath();
+            const brightness = Math.max(0.05, (1 - avgZ) * 0.15);
+            ctx.fillStyle = `rgba(52, 211, 153, ${brightness + 0.05})`;
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(52, 211, 153, 0.6)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+        }
+
+        // Draw edges
+        for (const [a, b] of edges) {
+            const pa = project3(pts[a]), pb = project3(pts[b]);
+            ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y);
+            ctx.strokeStyle = 'rgba(96, 165, 250, 0.5)'; ctx.lineWidth = 1; ctx.stroke();
+        }
+
+        // Draw points
+        for (let i = 0; i < pts.length; i++) {
+            const p = project3(pts[i]);
+            ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI*2);
+            ctx.fillStyle = '#60a5fa'; ctx.fill();
+            ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 1.5; ctx.stroke();
+        }
+
+        // Update stats
+        const V = pts.length, E = edges.length, F = faces.length;
+        document.getElementById('vCount').textContent = V;
+        document.getElementById('eCount').textContent = E;
+        document.getElementById('fCount').textContent = F;
+        document.getElementById('eulerResult').textContent = V - E + F;
+
+        const eulerOk = V - E + F === 2;
+        document.getElementById('eulerResult').style.color = eulerOk ? '#34d399' : '#f87171';
+    }
+
+    canvas.addEventListener('mousedown', e => { dragging = true; lastMX = e.clientX; lastMY = e.clientY; });
+    canvas.addEventListener('mousemove', e => {
+        if (!dragging) return;
+        rotY += (e.clientX - lastMX) * 0.008;
+        rotX += (e.clientY - lastMY) * 0.008;
+        lastMX = e.clientX; lastMY = e.clientY;
+        draw();
+    });
+    canvas.addEventListener('mouseup', () => dragging = false);
+    canvas.addEventListener('mouseleave', () => dragging = false);
+
+    // Touch support
+    canvas.addEventListener('touchstart', e => { e.preventDefault(); dragging = true; lastMX = e.touches[0].clientX; lastMY = e.touches[0].clientY; }, {passive:false});
+    canvas.addEventListener('touchmove', e => { e.preventDefault(); if (!dragging) return; rotY += (e.touches[0].clientX - lastMX)*0.008; rotX += (e.touches[0].clientY - lastMY)*0.008; lastMX = e.touches[0].clientX; lastMY = e.touches[0].clientY; draw(); }, {passive:false});
+    canvas.addEventListener('touchend', () => dragging = false);
+
+    document.getElementById('pointSlider').oninput = function() {
+        const n = parseInt(this.value);
+        document.getElementById('pointCount').textContent = n;
+        generatePoints('random', n);
+        draw();
+    };
+    document.getElementById('sizeSlider').oninput = function() {
+        document.getElementById('sizeVal').textContent = this.value;
+        pointSize = parseInt(this.value);
+    };
+
+    document.getElementById('randomBtn').onclick = () => { generatePoints('random', parseInt(document.getElementById('pointSlider').value)); draw(); };
+    document.getElementById('sphereBtn').onclick = () => { generatePoints('sphere', parseInt(document.getElementById('pointSlider').value)); draw(); };
+    document.getElementById('cubeBtn').onclick = () => { generatePoints('cube', 14); draw(); };
+
+    draw();
+    </script>
+</body>
+</html>

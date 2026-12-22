@@ -117,11 +117,13 @@ public class TaskF {
             sb.append(hull.get(i).x).append(' ').append(hull.get(i).y).append('\n');
         }
 
-
-        BigDecimal[] qr = area2.divideAndRemainder(BigDecimal.valueOf(2.0));
-        BigDecimal bd = qr[0].add(qr[1]);
-        sb.append(bd);
-
+        // Вывести площадь точно: если 2*Area чётное — целое, иначе — дробь num/2
+        long num2 = area2.longValue();
+        if (num2 % 2 == 0) {
+            sb.append(num2 / 2);
+        } else {
+            sb.append(num2).append("/2");
+        }
 
         System.out.println(sb);
     }

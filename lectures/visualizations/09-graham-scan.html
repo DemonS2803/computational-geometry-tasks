@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Graham scan — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        .controls button.active { background: #2563eb; border-color: #3b82f6; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .stack-view { background: #0f172a; border-radius: 8px; padding: 0.75rem 1rem; font-family: monospace; font-size: 0.85rem; max-width: 700px; width: 100%; }
+        .stack-view .label { color: #64748b; font-size: 0.75rem; }
+        .stack-item { display: inline; color: #60a5fa; }
+        .stack-item.current { color: #fbbf24; font-weight: bold; }
+        .speed-control { display: flex; align-items: center; gap: 0.5rem; }
+        .speed-control input[type=range] { width: 100px; accent-color: #60a5fa; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Graham scan</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Пошаговая визуализация алгоритма Graham scan для построения выпуклой оболочки.</p>
+        <div class="controls">
+            <button id="randomBtn">🎲 Случайные точки</button>
+            <button id="startBtn">▶ Старт</button>
+            <button id="stepBtn">⏭ Шаг</button>
+            <div class="speed-control">
+                <label>Скорость:</label>
+                <input type="range" id="speedSlider" min="1" max="20" value="8">
+            </div>
+        </div>
+        <canvas id="canvas" width="700" height="450"></canvas>
+        <div class="stack-view">
+            <div class="label">Стек:</div>
+            <span id="stackDisplay">—</span>
+        </div>
+        <div class="info">
+            <div>Этап: <span class="formula" id="stage">Ожидание запуска</span></div>
+            <div style="margin-top:0.3rem;font-size:0.85rem;color:#94a3b8;">
+                1) Находим самую нижнюю левую точку. 2) Сортируем по полярному углу.
+                3) Сканируем: отбрасываем точки, создающие правый поворот (невыпуклость).
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    let points = [];
+    let sorted = [];
+    let stack = [];
+    let steps = [];
+    let currentStep = 0;
+    let running = false;
+    let animId = null;
+    let dragging = null;
+
+    function det3(a, b, c) { return (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x); }
+
+    function angleFrom(p0, p1) { return Math.atan2(p1.y-p0.y, p1.x-p0.x); }
+
+    function cross(o, a, b) { return (a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x); }
+
+    function generateSteps(pts) {
+        const s = [];
+        // Find lowest-leftmost
+        const minIdx = pts.reduce((min, p, i) => (p.y < pts[min].y || (p.y === pts[min].y && p.x < pts[min].x)) ? i : min, 0);
+        const p0 = pts[minIdx];
+        s.push({ type: 'p0', point: p0, desc: `Выбираем самую нижнюю левую точку A(${p0.x.toFixed(0)},${p0.y.toFixed(0)})` });
+
+        // Sort by polar angle
+        const sortedPts = [...pts].sort((a, b) => {
+            const ca = angleFrom(p0, a), cb = angleFrom(p0, b);
+            if (Math.abs(ca - cb) < 1e-10) return dist2(p0, a) - dist2(p0, b);
+            return ca - cb;
+        });
+        s.push({ type: 'sorted', points: sortedPts, desc: 'Сортируем по полярному углу' });
+
+        // Stack scan
+        const st = [];
+        for (let i = 0; i < sortedPts.length; i++) {
+            const p = sortedPts[i];
+            while (st.length >= 2 && cross(st[st.length-2], st[st.length-1], p) <= 0) {
+                const popped = st.pop();
+                s.push({ type: 'pop', popped, st: [...st], desc: `Удаляем ${popped.name} — правый поворот` });
+            }
+            st.push(p);
+            s.push({ type: 'push', pushed: p, st: [...st], desc: `Добавляем ${p.name} в стек` });
+        }
+
+        // Mark hull points
+        const hullSet = new Set(st);
+        s.push({ type: 'done', hull: st, desc: `Выпуклая оболочка: ${st.length} вершин` });
+
+        return s;
+    }
+
+    function dist2(a, b) { return (a.x-b.x)**2 + (a.y-b.y)**2; }
+
+    function addLabels(pts) { return pts.map((p, i) => ({...p, name: String.fromCharCode(65+i)})); }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+
+        // Grid
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        const showPoints = addLabels(points);
+        const hullColor = '#34d399', stackColor = '#fbbf24';
+
+        // Draw hull edges (completed)
+        if (currentStep > 0 && steps[currentStep-1] && steps[currentStep-1].type === 'done') {
+            const hull = steps[currentStep-1].hull;
+            if (hull.length >= 3) {
+                ctx.beginPath();
+                ctx.moveTo(hull[0].x, hull[0].y);
+                for (let i = 1; i < hull.length; i++) ctx.lineTo(hull[i].x, hull[i].y);
+                ctx.closePath();
+                ctx.fillStyle = 'rgba(52,211,153,0.1)'; ctx.fill();
+                ctx.strokeStyle = hullColor; ctx.lineWidth = 2.5; ctx.stroke();
+            }
+        } else if (currentStep > 0 && stack.length >= 2) {
+            // Stack path
+            ctx.beginPath();
+            ctx.moveTo(stack[0].x, stack[0].y);
+            for (let i = 1; i < stack.length; i++) ctx.lineTo(stack[i].x, stack[i].y);
+            ctx.strokeStyle = 'rgba(251,191,36,0.5)'; ctx.lineWidth = 2; ctx.setLineDash([4,4]); ctx.stroke(); ctx.setLineDash([]);
+        }
+
+        // Points
+        for (const p of showPoints) {
+            let isOnHull = false, isStacked = false, isPopped = false;
+
+            if (currentStep > 0 && steps[currentStep-1] && steps[currentStep-1].type === 'done') {
+                isOnHull = steps[currentStep-1].hull.includes(p);
+            }
+            if (stack.includes(p)) isStacked = true;
+            if (steps[currentStep] && steps[currentStep].popped === p) isPopped = true;
+
+            const isP0 = steps[currentStep] && steps[currentStep].type === 'p0' && steps[currentStep].point === p;
+
+            let color = '#60a5fa', radius = 7;
+            if (isP0) { color = '#f472b6'; radius = 9; }
+            else if (isOnHull) { color = hullColor; radius = 7; }
+            else if (isStacked) { color = stackColor; radius = 8; }
+            else if (isPopped) { color = '#f87171'; radius = 5; }
+
+            ctx.beginPath(); ctx.arc(p.x, p.y, radius, 0, Math.PI*2);
+            ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui';
+            ctx.fillText(p.name, p.x + 10, p.y - 4);
+        }
+
+        // Update stack display
+        const stackDisplay = document.getElementById('stackDisplay');
+        if (stack.length === 0) stackDisplay.innerHTML = '—';
+        else stackDisplay.innerHTML = stack.map((p, i) => `<span class="stack-item${i === stack.length-1 ? ' current' : ''}">${p.name}</span>`).join(' → ');
+
+        // Update stage
+        if (currentStep > 0 && currentStep <= steps.length) {
+            document.getElementById('stage').textContent = steps[currentStep-1].desc;
+        } else if (currentStep === 0) {
+            document.getElementById('stage').textContent = 'Ожидание запуска';
+        } else {
+            document.getElementById('stage').textContent = 'Готово!';
+        }
+    }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX - r.left) * W / r.width, y: (c.clientY - r.top) * H / r.height };
+    }
+
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); for (let i = 0; i < points.length; i++) { if ((p.x-points[i].x)**2+(p.y-points[i].y)**2 < 400) { dragging = i; break; } } });
+    canvas.addEventListener('mousemove', e => { if (dragging === null) return; const p = getPos(e); points[dragging].x = Math.max(20, Math.min(W-20, p.x)); points[dragging].y = Math.max(20, Math.min(H-20, p.y)); draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+
+    function reset() {
+        running = false; currentStep = 0; stack = []; steps = []; sorted = [];
+        if (animId) cancelAnimationFrame(animId);
+    }
+
+    document.getElementById('randomBtn').onclick = () => {
+        reset();
+        points = [];
+        for (let i = 0; i < 25; i++) points.push({ x: 40+Math.random()*(W-80), y: 40+Math.random()*(H-80) });
+        draw();
+    };
+
+    document.getElementById('startBtn').onclick = () => {
+        if (running) { running = false; document.getElementById('startBtn').textContent = '▶ Старт'; return; }
+        if (points.length < 3) { points = []; for (let i = 0; i < 20; i++) points.push({x:40+Math.random()*(W-80),y:40+Math.random()*(H-80)}); }
+        reset();
+        steps = generateSteps(points);
+        running = true;
+        document.getElementById('startBtn').textContent = '⏸ Пауза';
+        animate();
+    };
+
+    document.getElementById('stepBtn').onclick = () => {
+        if (running) { running = false; document.getElementById('startBtn').textContent = '▶ Старт'; }
+        if (currentStep < steps.length) {
+            const step = steps[currentStep];
+            if (step.type === 'pop') { stack.pop(); }
+            else if (step.type === 'push') { stack.push(step.pushed); }
+            else if (step.type === 'p0') { /* visual only */ }
+            else if (step.type === 'sorted') { /* visual only */ }
+            currentStep++;
+            draw();
+        }
+    };
+
+    function animate() {
+        if (!running) return;
+        const speed = document.getElementById('speedSlider').value;
+        const delay = 600 / speed;
+        if (currentStep < steps.length) {
+            const step = steps[currentStep];
+            if (step.type === 'pop') { stack.pop(); }
+            else if (step.type === 'push') { stack.push(step.pushed); }
+            currentStep++;
+            draw();
+            animId = setTimeout(() => requestAnimationFrame(animate), delay);
+        } else {
+            running = false;
+            document.getElementById('startBtn').textContent = '▶ Старт';
+        }
+    }
+
+    draw();
+    </script>
+</body>
+</html>

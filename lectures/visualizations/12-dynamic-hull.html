@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Динамическая выпуклая оболочка — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .stats { font-size: 0.85rem; color: #94a3b8; max-width: 700px; width: 100%; display: flex; gap: 1rem; flex-wrap: wrap; }
+        .stats span { background: #0f172a; padding: 4px 10px; border-radius: 4px; }
+        .status { font-size: 0.85rem; color: #fbbf24; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Динамическая выпуклая оболочка</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Добавление/удаление точек в реальном времени. BST для хранения рёбер оболочки.</p>
+        <div class="controls">
+            <button id="addBtn">➕ Добавить точку</button>
+            <button id="removeBtn">🗑 Удалить крайнюю</button>
+            <button id="randomBtn">🎲 20 точек</button>
+        </div>
+        <div class="stats">
+            <span>Всего точек: <b id="totalPts">0</b></span>
+            <span>Оболочка: <b id="hullPts">0</b></span>
+            <span>Рёбер BST: <b id="bstEdges">0</b></span>
+        </div>
+        <div class="status" id="status">Добавьте точки для построения оболочки</div>
+        <canvas id="canvas" width="700" height="450"></canvas>
+        <div class="info">
+            <div style="font-size:0.85rem;">
+                <b>Динамическая структура:</b> BST хранит рёбра оболочки в лексикографическом порядке.
+                <br><b>Добавление:</b> найти конфликтные рёбра (видимые из новой точки), найти касательные, заменить рёбра.
+                <br><b>Удаление:</b> если точка на оболочке — найти новых соседей, проверить выпуклость.
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const cx = W/2, cy = H/2;
+
+    let allPoints = [];
+    let hull = [];
+    let bstEdges = [];
+    let dragging = null;
+
+    function cross(o, a, b) { return (a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x); }
+
+    function dist2(a, b) { return (a.x-b.x)**2+(a.y-b.y)**2; }
+
+    // Compute convex hull using Andrew's monotone chain
+    function computeHull(pts) {
+        if (pts.length < 3) return [...pts];
+        const sorted = [...pts].sort((a,b) => a.x-b.x || a.y-b.y);
+        const lower = [];
+        for (const p of sorted) {
+            while (lower.length >= 2 && cross(lower[lower.length-2], lower[lower.length-1], p) <= 0) lower.pop();
+            lower.push(p);
+        }
+        const upper = [];
+        for (let i = sorted.length-1; i >= 0; i--) {
+            const p = sorted[i];
+            while (upper.length >= 2 && cross(upper[upper.length-2], upper[upper.length-1], p) <= 0) upper.pop();
+            upper.push(p);
+        }
+        return [...lower.slice(0,-1), ...upper.slice(0,-1)];
+    }
+
+    // Get edges from hull vertices
+    function getHullEdges(h) {
+        const edges = [];
+        for (let i = 0; i < h.length; i++) {
+            edges.push([h[i], h[(i+1)%h.length]]);
+        }
+        return edges;
+    }
+
+    // Check if point is visible from an edge (forms a right turn / clockwise)
+    function isEdgeVisible(edgePt1, edgePt2, newPt) {
+        return cross(edgePt1, edgePt2, newPt) < 0;
+    }
+
+    // Find tangent from new point to hull
+    function findTangentCW(hullPts, p) {
+        // Clockwise tangent: last hull vertex visible from p
+        let best = 0;
+        for (let i = 1; i < hullPts.length; i++) {
+            if (cross(hullPts[best], p, hullPts[i]) <= 0) best = i;
+        }
+        return best;
+    }
+
+    function findTangentCCW(hullPts, p) {
+        // Counter-clockwise tangent: first hull vertex visible from p
+        let best = 0;
+        for (let i = 1; i < hullPts.length; i++) {
+            if (cross(hullPts[best], p, hullPts[i]) >= 0) best = i;
+        }
+        return best;
+    }
+
+    function updateHull() {
+        hull = computeHull(allPoints);
+        bstEdges = getHullEdges(hull);
+        document.getElementById('totalPts').textContent = allPoints.length;
+        document.getElementById('hullPts').textContent = hull.length;
+        document.getElementById('bstEdges').textContent = bstEdges.length;
+    }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX-r.left)*W/r.width, y: (c.clientY-r.top)*H/r.height };
+    }
+
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); for (let i = 0; i < allPoints.length; i++) { if ((p.x-allPoints[i].x)**2+(p.y-allPoints[i].y)**2 < 400) { dragging = i; break; } } });
+    canvas.addEventListener('mousemove', e => { if (dragging === null) return; const p = getPos(e); allPoints[dragging].x = Math.max(20,Math.min(W-20,p.x)); allPoints[dragging].y = Math.max(20,Math.min(H-20,p.y)); updateHull(); draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+    canvas.addEventListener('touchstart', e => { e.preventDefault(); const p = getPos(e); for (let i = 0; i < allPoints.length; i++) { if ((p.x-allPoints[i].x)**2+(p.y-allPoints[i].y)**2 < 400) { dragging = i; break; } } }, {passive:false});
+    canvas.addEventListener('touchmove', e => { e.preventDefault(); if (dragging === null) return; const p = getPos(e); allPoints[dragging].x = Math.max(20,Math.min(W-20,p.x)); allPoints[dragging].y = Math.max(20,Math.min(H-20,p.y)); updateHull(); draw(); }, {passive:false});
+    canvas.addEventListener('touchend', () => dragging = null);
+
+    // Right click to add
+    canvas.addEventListener('contextmenu', e => {
+        e.preventDefault();
+        const p = getPos(e);
+        allPoints.push({ x: p.x, y: p.y });
+        updateHull();
+        draw();
+    });
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        // BST edges (hull edges)
+        if (hull.length >= 3) {
+            ctx.beginPath();
+            ctx.moveTo(hull[0].x, hull[0].y);
+            for (let i = 1; i < hull.length; i++) ctx.lineTo(hull[i].x, hull[i].y);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(52,211,153,0.08)'; ctx.fill();
+            ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.5; ctx.stroke();
+        }
+
+        // All points
+        for (let i = 0; i < allPoints.length; i++) {
+            const p = allPoints[i];
+            const onHull = hull.includes(p);
+            const isDragging = i === dragging;
+
+            let color = '#60a5fa', radius = 5;
+            if (onHull) { color = '#34d399'; radius = 7; }
+            if (isDragging) { color = '#f472b6'; radius = 9; }
+
+            ctx.beginPath(); ctx.arc(p.x, p.y, radius, 0, Math.PI*2);
+            ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+        }
+
+        // Hull vertex labels
+        for (let i = 0; i < hull.length; i++) {
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 10px system-ui';
+            const p = hull[i];
+            const next = hull[(i+1)%hull.length];
+            const angle = Math.atan2(p.y-next.y, p.x-next.x);
+            ctx.fillText(i, p.x + Math.cos(angle)*14, p.y + Math.sin(angle)*14 + 3);
+        }
+
+        document.getElementById('totalPts').textContent = allPoints.length;
+        document.getElementById('hullPts').textContent = hull.length;
+        document.getElementById('bstEdges').textContent = bstEdges.length;
+
+        const status = document.getElementById('status');
+        if (allPoints.length === 0) status.textContent = 'ПКМ для добавления точки / кнопка «Добавить»';
+        else if (allPoints.length < 3) status.textContent = `Нужно минимум 3 точки для hull (сейчас ${allPoints.length})`;
+        else status.textContent = `Выпуклая оболочка: ${hull.length} вершин, ${bstEdges.length} рёбер в BST`;
+    }
+
+    document.getElementById('addBtn').onclick = () => {
+        allPoints.push({ x: 60+Math.random()*(W-120), y: 60+Math.random()*(H-120) });
+        updateHull(); draw();
+    };
+
+    document.getElementById('removeBtn').onclick = () => {
+        if (allPoints.length === 0) return;
+        // Remove leftmost point
+        let minIdx = 0;
+        for (let i = 1; i < allPoints.length; i++) if (allPoints[i].x < allPoints[minIdx].x) minIdx = i;
+        const removed = allPoints.splice(minIdx, 1)[0];
+        updateHull();
+        document.getElementById('status').textContent = `Удалена точка (${removed.x.toFixed(0)}, ${removed.y.toFixed(0)})`;
+        draw();
+    };
+
+    document.getElementById('randomBtn').onclick = () => {
+        allPoints = [];
+        for (let i = 0; i < 20; i++) allPoints.push({ x: 50+Math.random()*(W-100), y: 50+Math.random()*(H-100) });
+        updateHull(); draw();
+    };
+
+    updateHull();
+    draw();
+    </script>
+</body>
+</html>

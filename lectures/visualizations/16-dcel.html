@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>DCEL — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .dcel-panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 0.75rem 1rem; font-size: 0.8rem; max-width: 700px; width: 100%; font-family: 'Courier New', monospace; }
+        .dcel-panel h3 { color: #fbbf24; margin-bottom: 0.5rem; font-size: 0.9rem; }
+        .dcel-row { display: flex; gap: 0.5rem; margin-bottom: 0.25rem; }
+        .dcel-label { color: #94a3b8; min-width: 80px; }
+        .dcel-val { color: #e2e8f0; }
+        .legend { display: flex; gap: 1rem; flex-wrap: wrap; max-width: 700px; }
+        .legend-item { display: flex; align-items: center; gap: 0.3rem; font-size: 0.8rem; }
+        .legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+        .legend-line { width: 20px; height: 3px; border-radius: 1px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Doubly Connected Edge List (DCEL)</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Интерактивная структура данных для планарных графов</p>
+        <div class="controls">
+            <button id="triBtn">△ 1 треугольник</button>
+            <button id="twoTriBtn">⬡ 2 треугольника</button>
+            <button id="pentagonBtn">⬠ Пятиугольник</button>
+            <button id="complexBtn">◈ Сложная</button>
+        </div>
+        <div class="legend">
+            <div class="legend-item"><div class="legend-line" style="background:#34d399;"></div> Ребро (half-edge)</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#f472b6;"></div> Вершина</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#fbbf24;"></div> Выбранная</div>
+            <div class="legend-item"><div class="legend-line" style="background:#60a5fa;opacity:0.3;"></div> Твин (обратное)</div>
+        </div>
+        <canvas id="canvas" width="550" height="400"></canvas>
+        <div class="info">
+            <div style="font-size:0.85rem;">
+                <b>DCEL</b> хранит планарное разбиение через полуребра (half-edges).
+                Каждое ребро представлено двумя полуребрами (твинами).
+            </div>
+            <hr style="border-color:#334155;margin:0.5rem 0;">
+            <div style="font-size:0.85rem;">
+                <b>Vertex:</b> { x, y, halfEdge }<br>
+                <b>HalfEdge:</b> { origin, twin, next, face }<br>
+                <b>Face:</b> { halfEdge, inside }
+            </div>
+        </div>
+        <div class="dcel-panel" id="dcelInfo">
+            <h3>📋 Структура DCEL</h3>
+            <div id="dcelContent">Выберите фигуру для отображения</div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+
+    // DCEL data structures
+    let vertices = [], halfEdges = [], faces = [];
+    let selectedHalfEdge = null;
+    let hoveredVertex = null;
+
+    function resetDCEL() {
+        vertices = []; halfEdges = []; faces = []; selectedHalfEdge = null; hoveredVertex = null;
+    }
+
+    function createVertex(x, y) {
+        const v = { x, y, halfEdge: null, id: vertices.length };
+        vertices.push(v);
+        return v;
+    }
+
+    function createHalfEdge(origin, face) {
+        const he = { origin: origin.id, twin: -1, next: -1, face: face ? face.id : -1, id: halfEdges.length, active: true };
+        halfEdges.push(he);
+        return he;
+    }
+
+    function createFace(isHole) {
+        const f = { halfEdge: -1, inside: !isHole, id: faces.length, isHole: isHole };
+        faces.push(f);
+        return f;
+    }
+
+    function linkHalfEdges() {
+        // Link twins
+        for (const he of halfEdges) {
+            if (he.twin >= 0) {
+                halfEdges[he.twin].twin = he.id;
+            }
+        }
+        // Link next and origin
+        for (const he of halfEdges) {
+            const v = vertices[he.origin];
+            if (v) v.halfEdge = he.id;
+        }
+    }
+
+    // Build DCEL for a polygon
+    function buildPolygon(edgeList, isHole = false) {
+        const allVerts = [];
+        for (const [i0, i1] of edgeList) {
+            if (i0 >= 0 && i0 < vertices.length) allVerts.push(vertices[i0].id);
+            if (i1 >= 0 && i1 < vertices.length) allVerts.push(vertices[i1].id);
+        }
+        // Unique vertices
+        const uniqueIds = [...new Set(allVerts)];
+        return uniqueIds;
+    }
+
+    function buildTriangle() {
+        resetDCEL();
+        const fOuter = createFace(false);
+        const fInner = createFace(true);
+        fOuter.halfEdge = 0; fInner.halfEdge = 3;
+
+        const v0 = createVertex(100, 100), v1 = createVertex(250, 320), v2 = createVertex(400, 100);
+        vertices.push(v0, v1, v2);
+
+        // Outer half-edges (counter-clockwise)
+        const h0 = createHalfEdge(0, fOuter); // v0 -> v1
+        const h1 = createHalfEdge(1, fOuter); // v1 -> v2
+        const h2 = createHalfEdge(2, fOuter); // v2 -> v0
+
+        // Inner half-edges (clockwise for outer boundary, so CCW for inner = outward)
+        const h3 = createHalfEdge(2, fInner); // v2 -> v1 (twin of h1)
+        const h4 = createHalfEdge(1, fInner); // v1 -> v0 (twin of h0)
+        const h5 = createHalfEdge(0, fInner); // v0 -> v2 (twin of h2)
+
+        h0.twin = 3; h1.twin = 4; h2.twin = 5;
+
+        h0.next = 1; h1.next = 2; h2.next = 0; // CCW outer
+        h3.next = 5; h4.next = 3; h5.next = 4; // CW inner
+
+        // Link
+        for (let i = 0; i < halfEdges.length; i++) {
+            if (halfEdges[i].twin >= 0) halfEdges[halfEdges[i].twin].twin = i;
+        }
+    }
+
+    function buildTwoTriangles() {
+        resetDCEL();
+        const fOuter = createFace(false);
+        fOuter.halfEdge = 0;
+
+        const v0 = createVertex(80, 300), v1 = createVertex(275, 50), v2 = createVertex(470, 300), v3 = createVertex(275, 200);
+
+        // Left triangle: v0-v1-v3 (CCW)
+        const h0 = createHalfEdge(0, fOuter); // v0->v1
+        const h1 = createHalfEdge(1, fOuter); // v1->v3
+        const h2 = createHalfEdge(3, fOuter); // v3->v0
+        h0.twin = 3; h1.twin = 4; h2.twin = -1; // shared edge v1-v3 has no twin (boundary)
+        h0.next = 1; h1.next = 2; h2.next = 0;
+
+        // Right triangle: v1-v2-v3 (CCW)
+        const h3 = createHalfEdge(1, fOuter); // v1->v2
+        const h4 = createHalfEdge(2, fOuter); // v2->v3
+        const h5 = createHalfEdge(3, fOuter); // v3->v1
+        h3.twin = -1; // v1-v3 shared
+        h4.twin = -1;
+        h5.twin = -1;
+        h3.next = 4; h4.next = 5; h5.next = 3;
+
+        // Fix twin links
+        h0.twin = 3; halfEdges[3].twin = 0;
+        h1.twin = 5; halfEdges[5].twin = 1;
+        h2.twin = -1; // boundary
+        h4.twin = -1; // boundary
+
+        h0.next = 3; h3.next = 4; h4.next = 5; h5.next = 1; h1.next = 0; h2.next = -1;
+    }
+
+    function buildPentagon() {
+        resetDCEL();
+        const fOuter = createFace(false);
+        fOuter.halfEdge = 0;
+
+        const pts = [];
+        const cx = 275, cy = 200, r = 140;
+        for (let i = 0; i < 5; i++) {
+            const angle = (i / 5) * Math.PI * 2 - Math.PI/2;
+            pts.push(createVertex(cx + Math.cos(angle)*r, cy + Math.sin(angle)*r));
+        }
+
+        for (let i = 0; i < 5; i++) {
+            const next = (i + 1) % 5;
+            const he = createHalfEdge(i, fOuter);
+            he.next = (i === 4) ? 0 : i + 1;
+            if (i > 0) halfEdges[i-1].next = i;
+        }
+        // Fix next links
+        for (let i = 0; i < 5; i++) {
+            halfEdges[i].next = (i + 1) % 5;
+        }
+    }
+
+    function buildComplex() {
+        resetDCEL();
+        const fOuter = createFace(false);
+        fOuter.halfEdge = 0;
+
+        // Pentagon with internal structure
+        const cx = 275, cy = 200;
+        const pts = [];
+        const r = 140;
+        for (let i = 0; i < 5; i++) {
+            const angle = (i / 5) * Math.PI * 2 - Math.PI/2;
+            pts.push(createVertex(cx + Math.cos(angle)*r, cy + Math.sin(angle)*r));
+        }
+        const center = createVertex(cx, cy);
+
+        // Outer pentagon edges
+        for (let i = 0; i < 5; i++) {
+            const next = (i + 1) % 5;
+            const he = createHalfEdge(i, fOuter);
+            he.next = (i + 1) % 5;
+        }
+
+        // Radial edges from center to each vertex
+        for (let i = 0; i < 5; i++) {
+            createHalfEdge(5, fOuter); // center -> vertex i
+            createHalfEdge(i, fOuter); // vertex i -> center
+        }
+
+        // Fix next links for radial structure
+        // Each outer edge connects to radial edges
+        halfEdges[0].next = 5;   // v0->v1 next is v5->center
+        halfEdges[5].next = 6;   // v5->center next is center->v1
+        halfEdges[6].next = 1;   // center->v1 next is v1->v2
+        halfEdges[1].next = 7;
+        halfEdges[7].next = 8;
+        halfEdges[8].next = 2;
+        halfEdges[2].next = 9;
+        halfEdges[9].next = 10;
+        halfEdges[10].next = 3;
+        halfEdges[3].next = 11;
+        halfEdges[11].next = 4;
+        halfEdges[4].next = 12;
+        halfEdges[12].next = 0;
+    }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX-r.left)*W/r.width, y: (c.clientY-r.top)*H/r.height };
+    }
+
+    canvas.addEventListener('mousemove', e => {
+        const p = getPos(e);
+        hoveredVertex = null;
+        for (const v of vertices) {
+            if ((p.x-v.x)**2 + (p.y-v.y)**2 < 100) {
+                hoveredVertex = v;
+                break;
+            }
+        }
+        draw();
+    });
+
+    canvas.addEventListener('click', e => {
+        const p = getPos(e);
+        for (const he of halfEdges) {
+            const v = vertices[he.origin];
+            if ((p.x-v.x)**2 + (p.y-v.y)**2 < 100) {
+                selectedHalfEdge = selectedHalfEdge === he.id ? null : he.id;
+                break;
+            }
+        }
+        draw();
+    });
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        if (halfEdges.length === 0) {
+            ctx.fillStyle = '#64748b'; ctx.font = '14px system-ui'; ctx.textAlign = 'center';
+            ctx.fillText('Выберите фигуру кнопками выше', W/2, H/2);
+            ctx.textAlign = 'start';
+            return;
+        }
+
+        // Draw face fill
+        for (const f of faces) {
+            if (!f.isHole) {
+                const heId = f.halfEdge;
+                if (heId < 0 || heId >= halfEdges.length) continue;
+                ctx.beginPath();
+                let curId = heId;
+                let first = true;
+                let count = 0;
+                do {
+                    const he = halfEdges[curId];
+                    const v = vertices[he.origin];
+                    if (first) { ctx.moveTo(v.x, v.y); first = false; }
+                    else ctx.lineTo(v.x, v.y);
+                    curId = he.next;
+                    count++;
+                } while (curId !== heId && count < 20);
+                ctx.closePath();
+                ctx.fillStyle = 'rgba(52, 211, 153, 0.1)';
+                ctx.fill();
+            }
+        }
+
+        // Draw half-edges
+        for (let i = 0; i < halfEdges.length; i++) {
+            const he = halfEdges[i];
+            if (!he.active) continue;
+            const v = vertices[he.origin];
+            if (!v) continue;
+
+            // Find next vertex
+            const nextHe = halfEdges[he.next >= 0 ? he.next : -1];
+            const nextV = nextHe ? vertices[nextHe.origin] : null;
+            if (!nextV) continue;
+
+            const isSelected = selectedHalfEdge === i;
+            const isTwin = selectedHalfEdge !== null && halfEdges[selectedHalfEdge].twin === i;
+
+            ctx.beginPath(); ctx.moveTo(v.x, v.y); ctx.lineTo(nextV.x, nextV.y);
+            if (isSelected) {
+                ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3;
+            } else if (isTwin) {
+                ctx.strokeStyle = 'rgba(96,165,250,0.5)'; ctx.lineWidth = 2; ctx.setLineDash([4,3]);
+            } else {
+                ctx.strokeStyle = 'rgba(52,211,153,0.6)'; ctx.lineWidth = 1.5;
+            }
+            ctx.stroke(); ctx.setLineDash([]);
+
+            // Arrow head
+            const angle = Math.atan2(nextV.y - v.y, nextV.x - v.x);
+            const arrowLen = 10;
+            const mx = (v.x + nextV.x)/2 + Math.cos(angle)*5;
+            const my = (v.y + nextV.y)/2 + Math.sin(angle)*5;
+            ctx.beginPath();
+            ctx.moveTo(mx + Math.cos(angle)*arrowLen, my + Math.sin(angle)*arrowLen);
+            ctx.lineTo(mx + Math.cos(angle+2.5)*arrowLen, my + Math.sin(angle+2.5)*arrowLen);
+            ctx.lineTo(mx + Math.cos(angle-2.5)*arrowLen, my + Math.sin(angle-2.5)*arrowLen);
+            ctx.closePath();
+            ctx.fillStyle = isSelected ? '#fbbf24' : 'rgba(52,211,153,0.6)';
+            ctx.fill();
+        }
+
+        // Draw vertices
+        for (const v of vertices) {
+            const isHovered = hoveredVertex === v;
+            const isSelectedV = selectedHalfEdge !== null && halfEdges[selectedHalfEdge].origin === v.id;
+            ctx.beginPath(); ctx.arc(v.x, v.y, isHovered || isSelectedV ? 7 : 5, 0, Math.PI*2);
+            ctx.fillStyle = isHovered || isSelectedV ? '#fbbf24' : '#f472b6';
+            ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+
+            // Vertex label
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 9px system-ui';
+            ctx.fillText(`V${v.id}`, v.x + 10, v.y - 5);
+        }
+
+        // Draw twin indicators
+        for (let i = 0; i < halfEdges.length; i++) {
+            const he = halfEdges[i];
+            if (he.twin >= 0 && he.twin > i && he.active && halfEdges[he.twin].active) {
+                const v1 = vertices[he.origin];
+                const v2 = vertices[halfEdges[he.twin].origin];
+                if (v1 && v2) {
+                    const mx = (v1.x+v2.x)/2, my = (v1.y+v2.y)/2;
+                    ctx.beginPath(); ctx.arc(mx, my, 3, 0, Math.PI*2);
+                    ctx.fillStyle = 'rgba(96,165,250,0.4)'; ctx.fill();
+                }
+            }
+        }
+
+        updateInfo();
+    }
+
+    function updateInfo() {
+        const el = document.getElementById('dcelContent');
+        if (halfEdges.length === 0) { el.innerHTML = 'Выберите фигуру'; return; }
+
+        let html = `<div style="color:#94a3b8;margin-bottom:0.5rem;">Вершин: ${vertices.length} | Полуребер: ${halfEdges.length} | Граней: ${faces.length}</div>`;
+
+        if (selectedHalfEdge !== null && selectedHalfEdge < halfEdges.length) {
+            const he = halfEdges[selectedHalfEdge];
+            html += `<div style="color:#fbbf24;margin-bottom:0.25rem;">⬤ Выбрано:</div>`;
+            html += `<div class="dcel-row"><span class="dcel-label">origin:</span><span class="dcel-val">V${he.origin} (${vertices[he.origin]?.x.toFixed(0)},${vertices[he.origin]?.y.toFixed(0)})</span></div>`;
+            html += `<div class="dcel-row"><span class="dcel-label">twin:</span><span class="dcel-val">he${he.twin >= 0 ? he.twin : 'null'}</span></div>`;
+            html += `<div class="dcel-row"><span class="dcel-label">next:</span><span class="dcel-val">he${he.next >= 0 ? he.next : 'null'}</span></div>`;
+            html += `<div class="dcel-row"><span class="dcel-label">face:</span><span class="dcel-val">F${he.face >= 0 ? he.face : 'null'}${he.face >= 0 && faces[he.face]?.isHole ? ' (hole)' : ''}</span></div>`;
+        }
+
+        html += `<div style="color:#94a3b8;margin:0.5rem 0 0.25rem;">Полуребра:</div>`;
+        for (let i = 0; i < halfEdges.length; i++) {
+            const he = halfEdges[i];
+            const v = vertices[he.origin];
+            const twin = he.twin >= 0 ? `he${he.twin}` : '—';
+            const next = he.next >= 0 ? `he${he.next}` : '—';
+            const sel = selectedHalfEdge === i ? 'color:#fbbf24;' : '';
+            html += `<div class="dcel-row" style="${sel}"><span class="dcel-label">he${i}:</span><span class="dcel-val">V${v?.id ?? '?'}→${v?.x.toFixed(0)},${v?.y.toFixed(0)} twin:${twin} next:${next}</span></div>`;
+        }
+
+        el.innerHTML = html;
+    }
+
+    document.getElementById('triBtn').onclick = () => { buildTriangle(); draw(); };
+    document.getElementById('twoTriBtn').onclick = () => { buildTwoTriangles(); draw(); };
+    document.getElementById('pentagonBtn').onclick = () => { buildPentagon(); draw(); };
+    document.getElementById('complexBtn').onclick = () => { buildComplex(); draw(); };
+
+    // Initialize with triangle
+    buildTriangle();
+    draw();
+    </script>
+</body>
+</html>

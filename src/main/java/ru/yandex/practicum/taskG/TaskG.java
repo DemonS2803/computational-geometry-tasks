@@ -7,20 +7,12 @@ import java.util.StringTokenizer;
 
 public class TaskG {
 
-    static class Point implements Comparable<Point> {
+    static class Point {
         long x, y;
 
         public Point(String x, String y) {
             this.x = Long.parseLong(x);
             this.y = Long.parseLong(y);
-        }
-
-        @Override
-        public int compareTo(Point o) {
-            if (this.x != o.x) {
-                return Long.compare(this.x, o.x);
-            }
-            return Long.compare(this.y, o.y);
         }
     }
 
@@ -32,38 +24,35 @@ public class TaskG {
         }
     }
 
-    private static long T(Point a, Point b, Point c) {
-        return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-    }
-
-    private static double distanceSquare(Point a, Point b) {
-        long dx = a.x - b.x;
-        long dy = a.y - b.y;
-        return Math.sqrt(dx * dx + dy * dy);
-    }
-
-    private static double distanceFromPointToLineSegment(Point p, Point a, Point b) {
+    // Расстояние от точки до отрезка [a, b]
+    private static double distancePointToSegment(Point p, Point a, Point b) {
         long dx = b.x - a.x;
         long dy = b.y - a.y;
-        double hypoSquare = dx * dx + dy * dy;
+        double lenSq = (double) dx * dx + (double) dy * dy;
 
-        if (hypoSquare == 0) {
-            return distanceSquare(p, a);
+        if (lenSq == 0) {
+            // a и b совпадают — расстояние до точки a
+            double ddx = p.x - a.x;
+            double ddy = p.y - a.y;
+            return Math.sqrt(ddx * ddx + ddy * ddy);
         }
 
-        double t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / hypoSquare;
-        t = Math.max(0, Math.min(1, t));
+        // Проекция точки p на прямую ab
+        double t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
+        t = Math.max(0.0, Math.min(1.0, t));
 
         double px = a.x + t * dx;
         double py = a.y + t * dy;
 
-        return Math.sqrt((p.x - px) * (p.x - px) + (p.y - py) * (p.y - py));
+        double ddx = p.x - px;
+        double ddy = p.y - py;
+        return Math.sqrt(ddx * ddx + ddy * ddy);
     }
 
     public static void solve() throws IOException {
         BufferedReader br = new BufferedReader(new InputStreamReader(System.in));
 
-        // Read first polygon
+        // Читаем первый многоугольник
         int n = Integer.parseInt(br.readLine().trim());
         Point[] poly1 = new Point[n];
         for (int i = 0; i < n; i++) {
@@ -71,7 +60,7 @@ public class TaskG {
             poly1[i] = new Point(st.nextToken(), st.nextToken());
         }
 
-        // Read second polygon
+        // Читаем второй многоугольник
         int m = Integer.parseInt(br.readLine().trim());
         Point[] poly2 = new Point[m];
         for (int i = 0; i < m; i++) {
@@ -79,46 +68,30 @@ public class TaskG {
             poly2[i] = new Point(st.nextToken(), st.nextToken());
         }
 
-        // Find minimum distance between two convex polygons using rotating calipers
+        // Минимальное расстояние — минимум расстояний от каждой вершины
+        // одного многоугольника до каждого отрезка другого
         double minDist = Double.POSITIVE_INFINITY;
 
-        // For each edge of poly1, find the closest vertex in poly2
-        int j = 0;
+        // От вершин poly1 до отрезков poly2
         for (int i = 0; i < n; i++) {
-            Point a = poly1[i];
-            Point b = poly1[(i + 1) % n];
-
-            // Find vertex in poly2 that maximizes cross(a, b, P)
-            // (farthest vertex from the line ab in the direction pointing away from poly1)
-            while (T(a, b, poly2[(j + 1) % m]) >= T(a, b, poly2[j])) {
-                j = (j + 1) % m;
+            for (int j = 0; j < m; j++) {
+                int k = (j + 1) % m;
+                double d = distancePointToSegment(poly1[i], poly2[j], poly2[k]);
+                if (d < minDist) {
+                    minDist = d;
+                }
             }
-
-            // The closest point on poly2 to edge ab is poly2[j-1] or poly2[j]
-            int jClosest = (j - 1 + m) % m;
-
-            // Compute distances from poly2[j] and poly2[jClosest] to edge ab
-            minDist = Math.min(minDist, distanceFromPointToLineSegment(poly2[j], a, b));
-            minDist = Math.min(minDist, distanceFromPointToLineSegment(poly2[jClosest], a, b));
         }
 
-        // Similarly for edges of poly2, find closest vertex in poly1
-        int i2 = 0;
-        for (int j2 = 0; j2 < m; j2++) {
-            Point a = poly2[j2];
-            Point b = poly2[(j2 + 1) % m];
-
-            // Find vertex in poly1 that maximizes cross(a, b, P)
-            while (T(a, b, poly1[(i2 + 1) % n]) >= T(a, b, poly1[i2])) {
-                i2 = (i2 + 1) % n;
+        // От вершин poly2 до отрезков poly1
+        for (int i = 0; i < m; i++) {
+            for (int j = 0; j < n; j++) {
+                int k = (j + 1) % n;
+                double d = distancePointToSegment(poly2[i], poly1[j], poly1[k]);
+                if (d < minDist) {
+                    minDist = d;
+                }
             }
-
-            // The closest point on poly1 to edge ab is poly1[i2-1] or poly1[i2]
-            int iClosest = (i2 - 1 + n) % n;
-
-            // Compute distances from poly1[i2] and poly1[iClosest] to edge ab
-            minDist = Math.min(minDist, distanceFromPointToLineSegment(poly1[i2], a, b));
-            minDist = Math.min(minDist, distanceFromPointToLineSegment(poly1[iClosest], a, b));
         }
 
         System.out.println(minDist);

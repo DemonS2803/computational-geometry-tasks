@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Флип рёбер и вставка точки — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .mode-select { display: flex; gap: 0.5rem; align-items: center; }
+        .mode-select button { background: #1e293b; border: 1px solid #334155; color: #94a3b8; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 0.8rem; }
+        .mode-select button.active { background: #2563eb; color: #fff; border-color: #3b82f6; }
+        .speed-control { display: flex; align-items: center; gap: 0.5rem; }
+        .speed-control input[type=range] { width: 100px; accent-color: #60a5fa; }
+        .legend { display: flex; gap: 1rem; font-size: 0.8rem; color: #94a3b8; }
+        .legend span { display: flex; align-items: center; gap: 4px; }
+        .legend .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Флип рёбер и вставка точки в триангуляцию Делоне</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">Плохое ребро AB заменяется на CD (D внутри описанной окружности ABC). Вставка: соединить Q с вершинами, флипать противолежащие.</p>
+        <div class="controls">
+            <div class="mode-select">
+                <button class="active" data-mode="flip">🔄 Флип</button>
+                <button data-mode="insert">➕ Вставка точки</button>
+                <button data-mode="random">🎲 Случайная</button>
+            </div>
+            <button id="startBtn">▶ Старт</button>
+            <button id="stepBtn">⏭ Шаг</button>
+            <div class="speed-control">
+                <label>Скорость:</label>
+                <input type="range" id="speedSlider" min="1" max="20" value="8">
+            </div>
+        </div>
+        <canvas id="canvas" width="700" height="450"></canvas>
+        <div class="legend">
+            <span><span class="dot" style="background:#60a5fa"></span> Хорошее ребро</span>
+            <span><span class="dot" style="background:#f87171"></span> Плохое ребро</span>
+            <span><span class="dot" style="background:#fbbf24"></span> Флип</span>
+            <span><span class="dot" style="background:#34d399"></span> Готово (Делоне)</span>
+        </div>
+        <div class="info">
+            <div>Этап: <span class="formula" id="stage">Выберите режим и нажмите Старт</span></div>
+            <div style="margin-top:0.3rem;font-size:0.85rem;color:#94a3b8;">
+                <b>Флип:</b> ABCD — проверяем пустоту описанной окружности. Если D внутри → AB «плохое» → заменяем на CD.
+                <b>Вставка:</b> Q в треугольник ABC → добавляем QA,QB,QC → флипаем противолежащие рёбра (BC,CA,AB).
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+
+    let mode = 'flip';
+    let points = [];
+    let triangles = [];
+    let steps = [];
+    let currentStep = 0;
+    let running = false;
+    let animTimer = null;
+    let dragging = -1;
+    let Q_pt = null;
+
+    function cross2(a, b, c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); }
+    function dist2(a, b) { return (a.x - b.x) ** 2 + (a.y - b.y) ** 2; }
+
+    function circumcenter(A, B, C) {
+        const D = 2 * (A.x * (B.y - C.y) + B.x * (C.y - A.y) + C.x * (A.y - B.y));
+        if (Math.abs(D) < 1e-10) return null;
+        const ux = ((A.x ** 2 + A.y ** 2) * (B.y - C.y) + (B.x ** 2 + B.y ** 2) * (C.y - A.y) + (C.x ** 2 + C.y ** 2) * (A.y - B.y)) / D;
+        const uy = ((A.x ** 2 + A.y ** 2) * (C.x - B.x) + (B.x ** 2 + B.y ** 2) * (A.x - C.x) + (C.x ** 2 + C.y ** 2) * (B.x - A.x)) / D;
+        return { x: ux, y: uy };
+    }
+
+    function inCircumcircle(A, B, C, D) {
+        const cc = circumcenter(A, B, C);
+        if (!cc) return false;
+        return dist2(cc, D) < dist2(cc, A) - 1e-6;
+    }
+
+    function pointInTriangle(P, A, B, C) {
+        const d1 = cross2(P, A, B);
+        const d2 = cross2(P, B, C);
+        const d3 = cross2(P, C, A);
+        const hasNeg = (d1 < -1e-6) || (d2 < -1e-6) || (d3 < -1e-6);
+        const hasPos = (d1 > 1e-6) || (d2 > 1e-6) || (d3 > 1e-6);
+        return !(hasNeg && hasPos);
+    }
+
+    function edgesEqual(e1, e2) {
+        return (e1[0] === e2[0] && e1[1] === e2[1]) || (e1[0] === e2[1] && e1[1] === e2[0]);
+    }
+
+    function getEdgeTriangles(tris, edge) {
+        const result = [];
+        for (let i = 0; i < tris.length; i++) {
+            const t = tris[i];
+            for (let e = 0; e < 3; e++) {
+                if ((t[e] === edge[0] && t[(e + 1) % 3] === edge[1]) ||
+                    (t[e] === edge[1] && t[(e + 1) % 3] === edge[0])) {
+                    result.push(i);
+                }
+            }
+        }
+        return result;
+    }
+
+    function flipResult(tris, edge) {
+        const adj = getEdgeTriangles(tris, edge);
+        if (adj.length !== 2) return { ok: false };
+        const t1 = tris[adj[0]], t2 = tris[adj[1]];
+        let c = -1, d = -1;
+        for (const v of t1) { if (v !== edge[0] && v !== edge[1]) c = v; }
+        for (const v of t2) { if (v !== edge[0] && v !== edge[1]) d = v; }
+        if (c < 0 || d < 0) return { ok: false };
+        const newTris = tris.slice();
+        newTris[adj[0]] = [edge[0], c, d];
+        newTris[adj[1]] = [edge[1], d, c];
+        return { ok: true, triangles: newTris, c, d };
+    }
+
+    function generateFlipSteps(pa, pb, pc, pd) {
+        const s = [];
+        const pts = [pa, pb, pc, pd];
+        s.push({ type: 'init', pts, desc: 'Четыре точки: A, B, C, D' });
+
+        let tris = [[0, 1, 2], [0, 1, 3]]; // ABC and ABD sharing edge AB (0-1)
+        s.push({ type: 'triangles', tris, pts, desc: 'Триангуляция: ABC и ABD, общее ребро AB' });
+
+        const bad = inCircumcircle(pa, pb, pc, pd);
+        s.push({ type: 'test', bad, pts, tris, pa, pb, pc, pd, desc: bad
+            ? `Проверка AB: D внутри описанной окружности ABC → ребро «плохое»`
+            : `Проверка AB: D вне окружности ABC → ребро «хорошее» ✅`
+        });
+
+        if (bad) {
+            const angleACB = Math.atan2(cross2(pc, pa, pb), (pa.x - pc.x) * (pb.x - pc.x) + (pa.y - pc.y) * (pb.y - pc.y));
+            const angleADB = Math.atan2(cross2(pd, pa, pb), (pa.x - pd.x) * (pb.x - pd.x) + (pa.y - pd.y) * (pb.y - pd.y));
+            const sumDeg = ((angleACB + angleADB) * 180 / Math.PI);
+            s.push({ type: 'angles', pts, sumDeg: sumDeg.toFixed(1), desc: `∠C + ∠D = ${sumDeg.toFixed(1)}° ${sumDeg > 180 ? '>' : '≤'} 180° → флип` });
+
+            s.push({ type: 'flip', pts, tris, desc: '🔄 Флип: AB → CD' });
+            const result = flipResult(tris, [0, 1]);
+            if (result.ok) {
+                const newTris = result.triangles;
+                s.push({ type: 'flipped', pts, tris: newTris, desc: 'Новые треугольники: ACD и BCD' });
+
+                // Check if CD is good
+                const cdBad = inCircumcircle(pa, pd, pc, pb);
+                s.push({ type: 'test2', bad: cdBad, pts, tris: newTris, desc: cdBad ? 'CD тоже плохое' : 'CD — хорошее ребро ✅' });
+            }
+        }
+        s.push({ type: 'done', pts, tris, desc: bad ? `Флип завершён: AB→CD` : 'Треугольники Делоне ✅' });
+        return s;
+    }
+
+    function bruteForceDelaunay(pts) {
+        const n = pts.length;
+        if (n < 3) return [];
+        const tris = [];
+        for (let i = 0; i < n; i++) {
+            for (let j = i + 1; j < n; j++) {
+                for (let k = j + 1; k < n; k++) {
+                    let empty = true;
+                    for (let m = 0; m < n; m++) {
+                        if (m === i || m === j || m === k) continue;
+                        const cc = circumcenter(pts[i], pts[j], pts[k]);
+                        if (cc && dist2(cc, pts[m]) < dist2(cc, pts[i]) - 1e-6) { empty = false; break; }
+                    }
+                    if (empty && cross2(pts[i], pts[j], pts[k]) > 0) tris.push([i, j, k]);
+                }
+            }
+        }
+        return tris;
+    }
+
+    function generateInsertSteps(basePts, Q) {
+        const pts = [...basePts, Q];
+        const s = [];
+        const allTris = bruteForceDelaunay(basePts);
+
+        // Find triangle containing Q
+        let containingTri = null;
+        for (const t of allTris) {
+            if (pointInTriangle(Q, pts[t[0]], pts[t[1]], pts[t[2]])) {
+                containingTri = t; break;
+            }
+        }
+
+        s.push({ type: 'init', pts, Q, desc: `Точка Q(${Q.x.toFixed(0)},${Q.y.toFixed(0)}) добавлена` });
+
+        if (!containingTri) {
+            s.push({ type: 'error', desc: 'Q не попала ни в один треугольник' });
+            return s;
+        }
+        const [a, b, c] = containingTri;
+        s.push({ type: 'find', pts, containingTri, Q, desc: `Q попала в △${String.fromCharCode(97 + a)}${String.fromCharCode(97 + b)}${String.fromCharCode(97 + c)}` });
+
+        // Add edges QA, QB, QC
+        let currentTris = allTris.filter(t => !edgesEqual(t, containingTri));
+        currentTris.push([a, b, 5], [b, c, 5], [c, a, 5]);
+        s.push({ type: 'connect', tris: currentTris, pts, Q, containingTri, desc: 'Добавляем рёбра QA, QB, QC' });
+
+        const edgesToCheck = [
+            { edge: [b, c], label: 'BC', opposite: a },
+            { edge: [c, a], label: 'CA', opposite: b },
+            { edge: [a, b], label: 'AB', opposite: c }
+        ];
+
+        const flips = [];
+        for (const e of edgesToCheck) {
+            const adj = getEdgeTriangles(currentTris, e.edge);
+            if (adj.length !== 2) continue;
+            // Find the 4th vertex
+            let d = -1;
+            for (const ti of adj) {
+                for (const v of currentTris[ti]) {
+                    if (v !== e.edge[0] && v !== e.edge[1] && v !== 5) { d = v; break; }
+                }
+                if (d >= 0) break;
+            }
+            if (d < 0) continue;
+            const isBad = inCircumcircle(pts[e.edge[0]], pts[e.edge[1]], pts[e.opposite], pts[d]);
+            s.push({ type: 'edge_test', pts, edge: e.edge, d, bad: isBad, label: e.label, desc: `Ребро ${e.label}: ${isBad ? 'плохое' : 'хорошее'}` });
+
+            if (isBad) {
+                const result = flipResult(currentTris, e.edge);
+                if (result.ok) {
+                    flips.push(e.label);
+                    currentTris = result.triangles;
+                    s.push({ type: 'flip', pts, tris: currentTris, edge: e.edge, newEdge: [e.opposite, d], desc: `🔄 Флипаем ${e.label} → ${String.fromCharCode(97 + e.opposite)}${String.fromCharCode(97 + d)}` });
+                }
+            }
+        }
+
+        s.push({ type: 'done', pts, Q, tris: currentTris, flips, desc: `Вставка завершена! Флипов: ${flips.length}` });
+        return s;
+    }
+
+    // --- Drawing ---
+    function draw() {
+        ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+        if (steps.length === 0 || currentStep === 0) {
+            ctx.fillStyle = '#64748b'; ctx.font = '16px system-ui'; ctx.textAlign = 'center';
+            ctx.fillText('Нажмите «Случайная», «Флип» или «Вставка точки»', W / 2, H / 2);
+            ctx.textAlign = 'start';
+            return;
+        }
+
+        if (currentStep === 0) return;
+        const step = steps[currentStep - 1];
+        if (!step) return;
+
+        if (mode === 'flip') drawFlipMode(step);
+        else drawInsertMode(step);
+
+        // Update stage
+        document.getElementById('stage').textContent = step.desc;
+    }
+
+    function drawFlipMode(step) {
+        const pts = step.pts;
+        if (!pts) return;
+
+        // Draw circumcircles
+        if (step.type === 'test' || step.type === 'test2') {
+            const cc = circumcenter(step.pa, step.pb, step.pc);
+            if (cc) {
+                const r = Math.hypot(step.pa.x - cc.x, step.pa.y - cc.y);
+                ctx.beginPath(); ctx.arc(cc.x, cc.y, r, 0, Math.PI * 2);
+                ctx.strokeStyle = step.bad ? 'rgba(248,113,113,0.4)' : 'rgba(52,211,153,0.4)';
+                ctx.lineWidth = 2; ctx.stroke();
+            }
+            if (step.bad && step.type === 'test') {
+                // Show D inside
+                ctx.beginPath(); ctx.arc(step.pd.x, step.pd.y, 8, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(248,113,113,0.25)'; ctx.fill();
+            }
+        }
+
+        // Draw triangles
+        const tris = step.tris || [[0, 1, 2], [0, 1, 3]];
+        for (let i = 0; i < tris.length; i++) {
+            const t = tris[i];
+            if (t.length < 3 || t.some(v => v >= pts.length)) continue;
+            ctx.beginPath();
+            ctx.moveTo(pts[t[0]].x, pts[t[0]].y);
+            for (let j = 1; j < t.length; j++) ctx.lineTo(pts[t[j]].x, pts[t[j]].y);
+            ctx.closePath();
+            ctx.fillStyle = i % 2 === 0 ? 'rgba(30,58,95,0.8)' : 'rgba(45,27,78,0.8)';
+            ctx.fill();
+        }
+
+        // Draw edges
+        const edgeSet = new Set();
+        for (const t of tris) {
+            if (t.length < 3 || t.some(v => v >= pts.length)) continue;
+            for (let e = 0; e < 3; e++) {
+                const a = t[e], b = t[(e + 1) % 3];
+                if (a > b) continue;
+                const key = `${a},${b}`;
+                if (edgeSet.has(key)) continue;
+                edgeSet.add(key);
+
+                let color = '#60a5fa';
+                if (step.type === 'test' && step.bad && key === '0,1') color = '#f87171';
+                else if (step.type === 'flip') color = '#fbbf24';
+                else if (step.type === 'flipped' || step.type === 'done' || step.type === 'test2') color = '#34d399';
+
+                ctx.beginPath();
+                ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y);
+                ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.stroke();
+            }
+        }
+
+        // Labels
+        const labels = ['A', 'B', 'C', 'D'];
+        for (let i = 0; i < pts.length; i++) {
+            ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, 7, 0, Math.PI * 2);
+            ctx.fillStyle = '#60a5fa'; ctx.fill();
+            ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 11px system-ui';
+            ctx.fillText(labels[i], pts[i].x + 10, pts[i].y - 6);
+        }
+    }
+
+    function drawInsertMode(step) {
+        const pts = step.pts;
+        if (!pts) return;
+
+        // Circumcircle for edge test
+        if (step.type === 'edge_test' && step.bad) {
+            const cc = circumcenter(pts[step.edge[0]], pts[step.edge[1]], pts[step.opposite]);
+            if (cc) {
+                const r = Math.hypot(pts[step.edge[0]].x - cc.x, pts[step.edge[0]].y - cc.y);
+                ctx.beginPath(); ctx.arc(cc.x, cc.y, r, 0, Math.PI * 2);
+                ctx.strokeStyle = 'rgba(248,113,113,0.35)'; ctx.lineWidth = 2; ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
+            }
+        }
+
+        // Draw triangles
+        const tris = step.tris || [];
+        for (let i = 0; i < tris.length; i++) {
+            const t = tris[i];
+            if (t.length < 3 || t.some(v => v >= pts.length)) continue;
+            ctx.beginPath();
+            ctx.moveTo(pts[t[0]].x, pts[t[0]].y);
+            for (let j = 1; j < t.length; j++) ctx.lineTo(pts[t[j]].x, pts[t[j]].y);
+            ctx.closePath();
+            ctx.fillStyle = i % 2 === 0 ? 'rgba(30,58,95,0.7)' : 'rgba(45,27,78,0.7)';
+            ctx.fill();
+        }
+
+        // Highlight containing triangle
+        if (step.type === 'find') {
+            const t = step.containingTri;
+            ctx.beginPath();
+            ctx.moveTo(pts[t[0]].x, pts[t[0]].y);
+            ctx.lineTo(pts[t[1]].x, pts[t[1]].y);
+            ctx.lineTo(pts[t[2]].x, pts[t[2]].y);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(251,191,36,0.2)'; ctx.fill();
+            ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.5; ctx.stroke();
+        }
+
+        // Highlight new edges QA, QB, QC
+        if (step.type === 'connect' && step.containingTri) {
+            for (const v of step.containingTri) {
+                ctx.beginPath();
+                ctx.moveTo(pts[v].x, pts[v].y); ctx.lineTo(Q_pt.x, Q_pt.y);
+                ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.5; ctx.setLineDash([5, 3]); ctx.stroke(); ctx.setLineDash([]);
+            }
+        }
+
+        // Draw all edges
+        const edgeSet = new Set();
+        for (const t of tris) {
+            if (t.length < 3 || t.some(v => v >= pts.length)) continue;
+            for (let e = 0; e < 3; e++) {
+                const a = Math.min(t[e], t[(e + 1) % 3]);
+                const b = Math.max(t[e], t[(e + 1) % 3]);
+                const key = `${a},${b}`;
+                if (edgeSet.has(key)) continue;
+                edgeSet.add(key);
+
+                let color = '#60a5fa';
+                if (step.type === 'edge_test' && step.bad && key === `${step.edge[0]},${step.edge[1]}`) color = '#f87171';
+                if (step.type === 'flip' && key === `${step.newEdge[0]},${step.newEdge[1]}`) color = '#fbbf24';
+                if (step.type === 'done') color = '#34d399';
+
+                ctx.beginPath();
+                ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y);
+                ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+            }
+        }
+
+        // Vertices
+        const labels = 'ABCDE';
+        for (let i = 0; i < pts.length - 1; i++) {
+            ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, 7, 0, Math.PI * 2);
+            ctx.fillStyle = '#60a5fa'; ctx.fill();
+            ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 9px system-ui';
+            ctx.fillText(labels[i] || i, pts[i].x + 10, pts[i].y - 6);
+        }
+
+        // Q
+        ctx.beginPath(); ctx.arc(Q_pt.x, Q_pt.y, 10, 0, Math.PI * 2);
+        ctx.fillStyle = '#f472b6'; ctx.fill();
+        ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui';
+        ctx.fillText('Q', Q_pt.x + 12, Q_pt.y - 6);
+    }
+
+    // Mouse handling
+    canvas.addEventListener('mousedown', e => {
+        const r = canvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) * W / r.width;
+        const y = (e.clientY - r.top) * H / r.height;
+        dragging = -1;
+        for (let i = 0; i < points.length; i++) {
+            if ((x - points[i].x) ** 2 + (y - points[i].y) ** 2 < 400) { dragging = i; break; }
+        }
+        if (dragging < 0 && Q_pt) {
+            if ((x - Q_pt.x) ** 2 + (y - Q_pt.y) ** 2 < 400) { dragging = points.length; }
+        }
+    });
+    canvas.addEventListener('mousemove', e => {
+        if (dragging < 0) return;
+        const r = canvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) * W / r.width;
+        const y = (e.clientY - r.top) * H / r.height;
+        if (dragging < points.length) {
+            points[dragging].x = Math.max(20, Math.min(W - 20, x));
+            points[dragging].y = Math.max(20, Math.min(H - 20, y));
+        } else if (Q_pt) {
+            Q_pt.x = Math.max(20, Math.min(W - 20, x));
+            Q_pt.y = Math.max(20, Math.min(H - 20, y));
+        }
+        if (!running) draw();
+    });
+    canvas.addEventListener('mouseup', () => dragging = -1);
+    canvas.addEventListener('mouseleave', () => dragging = -1);
+
+    function reset() {
+        running = false; currentStep = 0; steps = [];
+        if (animTimer) clearTimeout(animTimer);
+        document.getElementById('startBtn').textContent = '▶ Старт';
+    }
+
+    document.getElementById('randomBtn').onclick = () => {
+        // 4 points making a bad quad
+        const cx = W / 2, cy = H / 2;
+        points = [
+            { x: cx - 120, y: cy - 60 },
+            { x: cx + 80, y: cy - 100 },
+            { x: cx - 140, y: cy + 80 },
+            { x: cx + 100, y: cy + 130 }
+        ];
+        mode = 'flip';
+        Q_pt = null;
+        steps = generateFlipSteps(points[0], points[1], points[2], points[3]);
+        currentStep = 0;
+        draw();
+    };
+
+    document.getElementById('startBtn').onclick = () => {
+        if (running) { running = false; document.getElementById('startBtn').textContent = '▶ Старт'; return; }
+        if (steps.length === 0) {
+            if (mode === 'flip' || mode === 'random') {
+                document.getElementById('randomBtn').click();
+            } else {
+                // Generate random triangulation + Q
+                points = [];
+                for (let i = 0; i < 10; i++) {
+                    points.push({ x: 40 + Math.random() * (W - 80), y: 40 + Math.random() * (H - 80) });
+                }
+                triangles = bruteForceDelaunay(points);
+                Q_pt = { x: 200 + Math.random() * (W - 400), y: 100 + Math.random() * (H - 200) };
+                steps = generateInsertSteps(points, Q_pt);
+            }
+        }
+        running = true;
+        document.getElementById('startBtn').textContent = '⏸ Пауза';
+        animate();
+    };
+
+    document.getElementById('stepBtn').onclick = () => {
+        if (running) { running = false; document.getElementById('startBtn').textContent = '▶ Старт'; }
+        if (currentStep < steps.length) { currentStep++; draw(); }
+    };
+
+    document.querySelectorAll('.mode-select button').forEach(btn => {
+        btn.onclick = () => {
+            mode = btn.dataset.mode;
+            document.querySelectorAll('.mode-select button').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            reset();
+            if (mode === 'insert') {
+                points = [];
+                for (let i = 0; i < 8; i++) {
+                    points.push({ x: 40 + Math.random() * (W - 80), y: 40 + Math.random() * (H - 80) });
+                }
+                triangles = bruteForceDelaunay(points);
+                Q_pt = { x: 300 + Math.random() * (W - 400), y: 200 + Math.random() * (H - 200) };
+            } else if (mode === 'random') {
+                document.getElementById('randomBtn').click();
+                return;
+            } else if (mode === 'flip') {
+                document.getElementById('randomBtn').click();
+                return;
+            }
+            draw();
+        };
+    });
+
+    function animate() {
+        if (!running) return;
+        const speed = document.getElementById('speedSlider').value;
+        const delay = 600 / speed;
+        if (currentStep < steps.length) {
+            currentStep++;
+            draw();
+            animTimer = setTimeout(() => requestAnimationFrame(animate), delay);
+        } else {
+            running = false;
+            document.getElementById('startBtn').textContent = '▶ Старт';
+        }
+    }
+
+    // Init
+    Q_pt = { x: 350, y: 250 };
+    draw();
+    </script>
+</body>
+</html>

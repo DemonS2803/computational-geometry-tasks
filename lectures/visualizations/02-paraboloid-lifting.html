@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Параноидальное поднятие — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 1rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #94a3b8; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; max-width: 900px; width: 100%; }
+        .panel { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 0.75rem; text-align: center; }
+        .panel h3 { color: #60a5fa; font-size: 0.9rem; margin-bottom: 0.5rem; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 900px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Параноидальное поднятие</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">(x, y) → (x, y, x²+y²). Перетаскивайте точки на левой панели — 3D проекция обновится справа.</p>
+        <div class="controls">
+            <label><input type="checkbox" id="showHull"> Вып. оболочка</label>
+            <label><input type="checkbox" id="showFaces" checked> Грани</label>
+            <label><input type="checkbox" id="showProjection" checked> Проекция</label>
+            <button id="randomBtn">🎲 Случайные</button>
+        </div>
+        <div class="panels">
+            <div class="panel">
+                <h3>2D плоскость</h3>
+                <canvas id="canvas2D" width="420" height="380"></canvas>
+            </div>
+            <div class="panel">
+                <h3>3D параноидальное поднятие (вращайте мышью)</h3>
+                <canvas id="canvas3D" width="420" height="380"></canvas>
+            </div>
+        </div>
+        <div class="info">
+            <div>
+                <b>Идея:</b> Тест «точка внутри описанной окружности» (нелинейный) 
+                → <span class="formula">(x,y,z) → z = x² + y²</span> (линейное полупространство!)
+            </div>
+            <div style="margin-top:0.5rem;">
+                Описанная окружность ABC — сечение параноиды плоскостью. 
+                Точка Q внутри окружности ↔ её подъём ниже плоскости ABC ↔ 
+                тетраэдр (A,B,C,Q_lifted) имеет ориентацию.
+            </div>
+            <div style="margin-top:0.3rem;font-size:0.8rem;color:#64748b;">
+                🖱 Вращайте 3D вид: перетаскивание мыши. Масштаб: колёсико мыши.
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const c2 = document.getElementById('canvas2D');
+    const ctx2 = c2.getContext('2d');
+    const c3 = document.getElementById('canvas3D');
+    const ctx3 = c3.getContext('2d');
+    const W2 = c2.width, H2 = c2.height;
+    const W3 = c3.width, H3 = c3.height;
+    const cx2 = W2/2, cy2 = H2/2;
+
+    let points = [
+        {x:cx2-100,y:cy2+80}, {x:cx2+110,y:cy2+60},
+        {x:cx2-20,y:cy2-120}, {x:cx2+70,y:cy2-50}
+    ];
+    let dragging2D = null;
+
+    // 3D rotation
+    let rotX = 0.5, rotY = -0.6, zoom = 1.5;
+    let dragging3D = false, dragStart3D = null;
+
+    function to3D(p) { return { x: p.x, y: p.x*p.x + p.y*p.y }; }
+
+    function project3D(x, y, z) {
+        // Rotate around Y
+        let x1 = x * Math.cos(rotY) - z * Math.sin(rotY);
+        let z1 = x * Math.sin(rotY) + z * Math.cos(rotY);
+        // Rotate around X
+        let y1 = y * Math.cos(rotX) - z1 * Math.sin(rotX);
+        let z2 = y * Math.sin(rotX) + z1 * Math.cos(rotX);
+        // Perspective
+        const perspective = 800;
+        const scale = zoom * perspective / (perspective + z2);
+        return {
+            x: W3/2 + x1 * scale,
+            y: H3/2 - y1 * scale,
+            z: z2
+        };
+    }
+
+    function draw2D() {
+        ctx2.clearRect(0, 0, W2, H2);
+        ctx2.strokeStyle = '#1a2332'; ctx2.lineWidth = 1;
+        for (let x = 0; x < W2; x += 40) { ctx2.beginPath(); ctx2.moveTo(x,0); ctx2.lineTo(x,H2); ctx2.stroke(); }
+        for (let y = 0; y < H2; y += 40) { ctx2.beginPath(); ctx2.moveTo(0,y); ctx2.lineTo(W2,y); ctx2.stroke(); }
+
+        const showHull = document.getElementById('showHull').checked;
+        const showProj = document.getElementById('showProjection').checked;
+
+        // Draw paraboloid wireframe
+        if (showHull) {
+            ctx2.strokeStyle = 'rgba(167,139,250,0.15)'; ctx2.lineWidth = 0.5;
+            const scale = 25;
+            for (let r = 0; r < 15; r += 2) {
+                ctx2.beginPath();
+                for (let a = 0; a <= 360; a += 5) {
+                    const rad = a * Math.PI / 180;
+                    const px = cx2 + r * Math.cos(rad) * scale;
+                    const py = cy2 + r * Math.sin(rad) * scale;
+                    if (a === 0) ctx2.moveTo(px, py); else ctx2.lineTo(px, py);
+                }
+                ctx2.closePath(); ctx2.stroke();
+            }
+        }
+
+        // Points
+        for (let i = 0; i < points.length; i++) {
+            const p = points[i];
+            ctx2.beginPath(); ctx2.arc(p.x, p.y, 7, 0, Math.PI*2);
+            ctx2.fillStyle = '#60a5fa'; ctx2.fill(); ctx2.strokeStyle = '#0f172a'; ctx2.lineWidth = 2; ctx2.stroke();
+            ctx2.fillStyle = '#fff'; ctx2.font = 'bold 11px system-ui';
+            ctx2.fillText(String.fromCharCode(65+i), p.x+10, p.y-5);
+        }
+
+        if (showProj) {
+            // Show lifted z values as circle sizes
+            for (let i = 0; i < points.length; i++) {
+                const p = points[i];
+                const z = (p.x-cx2)**2/100 + (p.y-cy2)**2/100;
+                ctx2.beginPath(); ctx2.arc(p.x, p.y, 10+z*2, 0, Math.PI*2);
+                ctx2.strokeStyle = 'rgba(52,211,153,0.3)'; ctx2.lineWidth = 1; ctx2.stroke();
+            }
+        }
+    }
+
+    function draw3D() {
+        ctx3.clearRect(0, 0, W3, H3);
+        ctx3.fillStyle = '#0f172a'; ctx3.fillRect(0, 0, W3, H3);
+
+        const showHull = document.getElementById('showHull').checked;
+        const showFaces = document.getElementById('showFaces').checked;
+
+        // Project all points
+        const projected = points.map(p => {
+            const lp = to3D(p);
+            return project3D(lp.x, lp.y, lp.x*lp.x + lp.y*lp.y);
+        });
+
+        // Draw paraboloid wireframe in 3D
+        if (showHull) {
+            ctx3.strokeStyle = 'rgba(167,139,250,0.1)'; ctx3.lineWidth = 0.5;
+            for (let r = 1; r < 8; r += 1.5) {
+                ctx3.beginPath();
+                for (let a = 0; a <= 360; a += 8) {
+                    const rad = a * Math.PI / 180;
+                    const px = r * Math.cos(rad);
+                    const py = r * Math.sin(rad);
+                    const z = px*px + py*py;
+                    const p3d = project3D(px, py, z);
+                    if (a === 0) ctx3.moveTo(p3d.x, p3d.y); else ctx3.lineTo(p3d.x, p3d.y);
+                }
+                ctx3.closePath(); ctx3.stroke();
+            }
+            // Radial lines
+            for (let a = 0; a < 360; a += 30) {
+                const rad = a * Math.PI / 180;
+                ctx3.beginPath();
+                const p0 = project3D(0, 0, 0);
+                ctx3.moveTo(p0.x, p0.y);
+                for (let r = 1; r < 8; r += 0.5) {
+                    const px = r * Math.cos(rad), py = r * Math.sin(rad), z = px*px+py*py;
+                    const p3d = project3D(px, py, z);
+                    ctx3.lineTo(p3d.x, p3d.y);
+                }
+                ctx3.stroke();
+            }
+        }
+
+        // Draw edges between points
+        if (showFaces) {
+            for (let i = 0; i < points.length; i++) {
+                for (let j = i+1; j < points.length; j++) {
+                    ctx3.beginPath(); ctx3.moveTo(projected[i].x, projected[i].y); ctx3.lineTo(projected[j].x, projected[j].y);
+                    ctx3.strokeStyle = 'rgba(96,165,250,0.3)'; ctx3.lineWidth = 1; ctx3.stroke();
+                }
+            }
+        }
+
+        // Points
+        for (let i = 0; i < projected.length; i++) {
+            const p = projected[i];
+            ctx3.beginPath(); ctx3.arc(p.x, p.y, 5, 0, Math.PI*2);
+            ctx3.fillStyle = '#34d399'; ctx3.fill(); ctx3.strokeStyle = '#0f172a'; ctx3.lineWidth = 2; ctx3.stroke();
+        }
+
+        // Origin marker
+        const origin = project3D(0, 0, 0);
+        ctx3.beginPath(); ctx3.arc(origin.x, origin.y, 3, 0, Math.PI*2);
+        ctx3.fillStyle = '#f472b6'; ctx3.fill();
+        ctx3.fillStyle = '#64748b'; ctx3.font = '9px system-ui';
+        ctx3.fillText('O', origin.x+6, origin.y+10);
+    }
+
+    function draw() { draw2D(); draw3D(); }
+
+    // 2D dragging
+    c2.addEventListener('mousedown', e => { const r = c2.getBoundingClientRect(); const mx = (e.clientX-r.left)*W2/r.width, my = (e.clientY-r.top)*H2/r.height; for (let i = 0; i < points.length; i++) { if ((mx-points[i].x)**2+(my-points[i].y)**2 < 400) { dragging2D = i; break; } } });
+    c2.addEventListener('mousemove', e => { if (dragging2D === null) return; const r = c2.getBoundingClientRect(); dragging2D.x = (e.clientX-r.left)*W2/r.width; dragging2D.y = (e.clientY-r.top)*H2/r.height; draw(); });
+    c2.addEventListener('mouseup', () => dragging2D = null);
+    c2.addEventListener('mouseleave', () => dragging2D = null);
+
+    // 3D rotation
+    c3.addEventListener('mousedown', e => { dragging3D = true; dragStart3D = { x: e.clientX, y: e.clientY }; });
+    c3.addEventListener('mousemove', e => { if (!dragging3D) return; rotY += (e.clientX - dragStart3D.x) * 0.01; rotX += (e.clientY - dragStart3D.y) * 0.01; dragStart3D = { x: e.clientX, y: e.clientY }; draw(); });
+    c3.addEventListener('mouseup', () => dragging3D = false);
+    c3.addEventListener('mouseleave', () => dragging3D = false);
+    c3.addEventListener('wheel', e => { e.preventDefault(); zoom *= e.deltaY > 0 ? 0.9 : 1.1; draw(); }, {passive:false});
+
+    document.getElementById('showHull').addEventListener('change', draw);
+    document.getElementById('showFaces').addEventListener('change', draw);
+    document.getElementById('showProjection').addEventListener('change', draw);
+
+    document.getElementById('randomBtn').onclick = () => {
+        for (let i = 0; i < points.length; i++) {
+            points[i].x = cx2 - 120 + Math.random() * 240;
+            points[i].y = cy2 - 120 + Math.random() * 240;
+        }
+        draw();
+    };
+
+    draw();
+    </script>
+</body>
+</html>

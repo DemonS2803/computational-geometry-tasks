@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Аффинные комбинации — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 1rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #94a3b8; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .slider-row { display: flex; align-items: center; gap: 0.75rem; }
+        .slider-row input[type=range] { width: 200px; accent-color: #60a5fa; }
+        .slider-row .val { font-family: monospace; color: #fbbf24; min-width: 40px; }
+        .chart { background: #0f172a; border-radius: 8px; padding: 1rem; margin-top: 0.5rem; }
+        .chart canvas { border-radius: 8px; cursor: default; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Аффинные комбинации</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">P(t) = t·A + (1−t)·B — линейность вдоль отрезка. Двигайте ползунок и точки.</p>
+        <div class="controls">
+            <div class="slider-row">
+                <label>t =</label>
+                <input type="range" id="tSlider" min="0" max="200" value="100">
+                <span class="val" id="tVal">1.00</span>
+            </div>
+            <button id="animateBtn">▶ Анимация</button>
+            <button id="resetBtn">↺ Сбросить</button>
+        </div>
+        <canvas id="canvas" width="700" height="400"></canvas>
+        <div class="info">
+            <div>P(t) = <span id="Pformula">P</span> = <span class="formula">t·A + (1−t)·B</span></div>
+            <div style="margin-top:0.3rem;">Координаты P: <span class="formula" id="Pcoords">(—)</span></div>
+            <hr style="border-color:#334155;margin:0.5rem 0;">
+            <div>D(A,B,P(t)) = <span id="Dval" class="formula">—</span></div>
+            <div style="margin-top:0.3rem;font-size:0.8rem;color:#94a3b8;">
+                При t ∈ [0,1]: P на отрезке AB. При t=0: P=B, при t=1: P=A.
+            </div>
+            <div style="margin-top:0.3rem;font-size:0.8rem;color:#94a3b8;">
+                D(A,B,P(t)) = t·D(A,B,A) + (1−t)·D(A,B,B) = 0 для любого t (P всегда на прямой AB)
+            </div>
+            <div class="chart">
+                <canvas id="chart" width="400" height="120"></canvas>
+                <div style="text-align:center;font-size:0.75rem;color:#64748b;margin-top:4px;">D(A,B,P(t)) vs. t</div>
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const chartCanvas = document.getElementById('chart');
+    const chartCtx = chartCanvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+
+    let pts = {
+        A: { x: 180, y: 100 },
+        B: { x: 520, y: 320 },
+        C: { x: 580, y: 80 }
+    };
+    let t = 1.0;
+    let dragging = null;
+    let animating = false;
+
+    function det3(a, b, q) {
+        return (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
+    }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX - r.left) * W / r.width, y: (c.clientY - r.top) * H / r.height };
+    }
+    function hit(p) { for (const n of ['A','B','C']) { if ((p.x-pts[n].x)**2+(p.y-pts[n].y)**2 < 400) return n; } return null; }
+
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); dragging = hit(p); });
+    canvas.addEventListener('mousemove', e => { if (!dragging) return; const p = getPos(e); pts[dragging].x = p.x; pts[dragging].y = p.y; draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+    canvas.addEventListener('touchstart', e => { e.preventDefault(); const p = getPos(e); dragging = hit(p); }, {passive:false});
+    canvas.addEventListener('touchmove', e => { e.preventDefault(); if (!dragging) return; const p = getPos(e); pts[dragging].x = p.x; pts[dragging].y = p.y; draw(); }, {passive:false});
+    canvas.addEventListener('touchend', () => dragging = null);
+
+    document.getElementById('tSlider').addEventListener('input', e => {
+        t = e.target.value / 100;
+        document.getElementById('tVal').textContent = t.toFixed(2);
+        draw(); drawChart();
+    });
+
+    document.getElementById('animateBtn').onclick = () => {
+        animating = !animating;
+        document.getElementById('animateBtn').textContent = animating ? '⏸ Пауза' : '▶ Анимация';
+        if (animating) animate();
+    };
+
+    function animate() {
+        if (!animating) return;
+        t += 0.01;
+        if (t > 2) t = -0.1;
+        document.getElementById('tSlider').value = t * 100;
+        document.getElementById('tVal').textContent = t.toFixed(2);
+        draw(); drawChart();
+        requestAnimationFrame(animate);
+    }
+
+    document.getElementById('resetBtn').onclick = () => {
+        t = 1.0;
+        document.getElementById('tSlider').value = 100;
+        document.getElementById('tVal').textContent = '1.00';
+        pts = { A: { x: 180, y: 100 }, B: { x: 520, y: 320 }, C: { x: 580, y: 80 } };
+        draw(); drawChart();
+    };
+
+    function drawPt(p, name, color) {
+        ctx.beginPath(); ctx.arc(p.x, p.y, 9, 0, Math.PI*2);
+        ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui';
+        ctx.fillText(name, p.x + 14, p.y - 6);
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        const {A, B, C} = pts;
+
+        // Grid
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        // Line AB (infinite)
+        const dx = B.x-A.x, dy = B.y-A.y;
+        const len = Math.sqrt(dx*dx+dy*dy);
+        ctx.beginPath();
+        ctx.moveTo(A.x - dx/len*400, A.y - dy/len*400);
+        ctx.lineTo(A.x + dx/len*400, A.y + dy/len*400);
+        ctx.strokeStyle = 'rgba(96,165,250,0.3)'; ctx.lineWidth = 1; ctx.setLineDash([5,5]); ctx.stroke(); ctx.setLineDash([]);
+
+        // Segment AB
+        ctx.beginPath(); ctx.moveTo(A.x,A.y); ctx.lineTo(B.x,B.y);
+        ctx.strokeStyle = '#60a5fa'; ctx.lineWidth = 2; ctx.stroke();
+
+        // P = t*A + (1-t)*B
+        const P = { x: t*A.x + (1-t)*B.x, y: t*A.y + (1-t)*B.y };
+
+        // Draw line from B through P
+        ctx.beginPath(); ctx.moveTo(B.x,B.y); ctx.lineTo(P.x,P.y);
+        ctx.strokeStyle = '#f472b6'; ctx.lineWidth = 1.5; ctx.stroke();
+
+        // Draw point C and its D value for reference
+        const D_AC = det3(A, C, B);
+        // Show half-plane reference
+        ctx.fillStyle = 'rgba(167,139,250,0.05)';
+        ctx.beginPath(); ctx.moveTo(A.x,A.y); ctx.lineTo(B.x,B.y); ctx.lineTo(C.x,C.y); ctx.closePath();
+        ctx.fill();
+
+        drawPt(A, 'A', '#60a5fa');
+        drawPt(B, 'B', '#34d399');
+        drawPt(C, 'C', '#a78bfa');
+
+        // P point
+        const tColor = (t >= 0 && t <= 1) ? '#fbbf24' : '#f87171';
+        ctx.beginPath(); ctx.arc(P.x, P.y, 10, 0, Math.PI*2);
+        ctx.fillStyle = tColor; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui';
+        ctx.fillText('P', P.x + 14, P.y - 6);
+
+        // t indicator on line
+        if (t >= 0 && t <= 1) {
+            ctx.fillStyle = 'rgba(251,191,36,0.3)';
+            ctx.beginPath(); ctx.arc(P.x, P.y, 16, 0, Math.PI*2); ctx.fill();
+        }
+
+        // Update info
+        document.getElementById('Pformula').textContent = `${t.toFixed(2)}·A + ${(1-t).toFixed(2)}·B`;
+        document.getElementById('Pcoords').textContent = `(${P.x.toFixed(1)}, ${P.y.toFixed(1)})`;
+        document.getElementById('Dval').textContent = det3(A, B, P).toFixed(1) + ' (= 0, так как P на прямой AB)';
+    }
+
+    function drawChart() {
+        const cw = chartCanvas.width, ch = chartCanvas.height;
+        chartCtx.clearRect(0, 0, cw, ch);
+        chartCtx.fillStyle = '#0f172a'; chartCtx.fillRect(0, 0, cw, ch);
+
+        const {A, B} = pts;
+        const maxT = 2, minT = -0.1;
+        const pad = 30;
+        const plotW = cw - 2*pad, plotH = ch - 2*pad;
+
+        // Find max |D|
+        let maxD = 1;
+        for (let T = minT; T <= maxT; T += 0.05) {
+            const P = { x: T*A.x+(1-T)*B.x, y: T*A.y+(1-T)*B.y };
+            maxD = Math.max(maxD, Math.abs(det3(A, B, P)));
+        }
+        if (maxD < 1) maxD = 1;
+
+        // Axes
+        chartCtx.strokeStyle = '#334155'; chartCtx.lineWidth = 1;
+        // Y=0 line
+        const zeroY = pad + plotH/2;
+        chartCtx.beginPath(); chartCtx.moveTo(pad, zeroY); chartCtx.lineTo(cw-pad, zeroY); chartCtx.stroke();
+        // X axis
+        const xAxisY = ch - pad;
+        chartCtx.beginPath(); chartCtx.moveTo(pad, pad); chartCtx.lineTo(pad, xAxisY); chartCtx.stroke();
+
+        // D curve
+        chartCtx.beginPath();
+        for (let px = 0; px < plotW; px++) {
+            const T = minT + (px / plotW) * (maxT - minT);
+            const P = { x: T*A.x+(1-T)*B.x, y: T*A.y+(1-T)*B.y };
+            const D = det3(A, B, P);
+            const py = zeroY - (D / maxD) * (plotH/2 - 5);
+            if (px === 0) chartCtx.moveTo(pad + px, py);
+            else chartCtx.lineTo(pad + px, py);
+        }
+        chartCtx.strokeStyle = '#a78bfa'; chartCtx.lineWidth = 2; chartCtx.stroke();
+
+        // Current t marker
+        const curPx = pad + ((t - minT) / (maxT - minT)) * plotW;
+        chartCtx.beginPath(); chartCtx.moveTo(curPx, pad); chartCtx.lineTo(curPx, ch - pad);
+        chartCtx.strokeStyle = '#fbbf24'; chartCtx.lineWidth = 1.5; chartCtx.setLineDash([3,3]); chartCtx.stroke(); chartCtx.setLineDash([]);
+
+        // Labels
+        chartCtx.fillStyle = '#64748b'; chartCtx.font = '10px system-ui';
+        chartCtx.fillText('D=0', pad - 25, zeroY + 3);
+        chartCtx.fillText('t=' + minT.toFixed(1), pad + 2, xAxisY + 14);
+        chartCtx.fillText('t=' + maxT.toFixed(1), cw - pad - 30, xAxisY + 14);
+    }
+
+    draw(); drawChart();
+    </script>
+</body>
+</html>

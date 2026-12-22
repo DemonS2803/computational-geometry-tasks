@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Однородные координаты — Вычислительная геометрия</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+        .container { display: flex; flex-direction: column; align-items: center; padding: 1.5rem; gap: 1rem; }
+        h1 { font-size: 1.3rem; color: #60a5fa; }
+        .controls { display: flex; gap: 1rem; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .controls label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #94a3b8; }
+        .controls button { background: #334155; color: #e2e8f0; border: 1px solid #475569; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; }
+        .controls button:hover { background: #475569; }
+        canvas { background: #1e293b; border-radius: 12px; cursor: grab; touch-action: none; }
+        canvas:active { cursor: grabbing; }
+        .info { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 1rem 1.5rem; font-size: 0.9rem; max-width: 700px; width: 100%; line-height: 1.6; }
+        .info .formula { font-family: 'Courier New', monospace; color: #a78bfa; background: #0f172a; padding: 2px 6px; border-radius: 3px; }
+        a { color: #60a5fa; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        .back { color: #64748b; font-size: 0.85rem; margin-top: 0.5rem; }
+        .coord-display { background: #0f172a; border-radius: 8px; padding: 0.75rem 1rem; font-family: monospace; font-size: 0.85rem; max-width: 700px; width: 100%; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Однородные координаты</h1>
+        <p style="color:#94a3b8;font-size:0.85rem;">(X,Y,W) → (X/W, Y/W). Масштабная инвариантность: λ(X,Y,W) = (X,Y,W). Перетаскивайте точки!</p>
+        <div class="controls">
+            <label><input type="checkbox" id="showLines" checked> Прямые</label>
+            <label><input type="checkbox" id="showInfinity"> Точки на бесконечности</label>
+            <label><input type="checkbox" id="showDual" checked> Дуальность</label>
+            <button id="randomBtn">🎲 Случайные</button>
+        </div>
+        <canvas id="canvas" width="700" height="480"></canvas>
+        <div class="coord-display">
+            <div style="display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
+                <span id="p1coord" class="formula">P₁: (200, 150, 1) → (200, 150)</span>
+                <span id="p2coord" class="formula">P₂: (500, 300, 1) → (500, 300)</span>
+                <span id="p3coord" class="formula">P₃: (350, 100, 2) → (175, 50)</span>
+            </div>
+        </div>
+        <div class="info">
+            <div>
+                <b>Однородные координаты:</b> Точка (x, y) = (X/W, Y/W) представлена как (X, Y, W).
+                <br><b>Инвариантность:</b> λ(X,Y,W) = (λX, λY, λW) → та же точка (x,y).
+            </div>
+            <div style="margin-top:0.5rem;">
+                <b>Точка на бесконечности:</b> W = 0 → (X, Y, 0). Направление, а не позиция.
+            </div>
+            <div style="margin-top:0.3rem;font-size:0.8rem;color:#64748b;">
+                P₃ имеет W=2 (перетащите, чтобы увидеть, как меняется эквивалентная точка).
+            </div>
+        </div>
+        <div class="back"><a href="index.html">← Все визуализации</a></div>
+    </div>
+    <script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const cx = W/2, cy = H/2;
+
+    let points = [
+        { X: 200, Y: 150, W: 1, name: 'P₁', color: '#60a5fa' },
+        { X: 500, Y: 300, W: 1, name: 'P₂', color: '#34d399' },
+        { X: 350, Y: 100, W: 2, name: 'P₃', color: '#a78bfa' },
+        { X: 1, Y: -1, W: 0, name: 'P∞', color: '#f472b6' }
+    ];
+    let dragging = null;
+    let draggingIdx = -1;
+
+    function toCartesian(p) {
+        if (Math.abs(p.W) < 1e-10) return null; // point at infinity
+        return { x: p.X / p.W, y: p.Y / p.W };
+    }
+
+    function getPos(e) {
+        const r = canvas.getBoundingClientRect();
+        const c = e.touches ? e.touches[0] : e;
+        return { x: (c.clientX - r.left) * W / r.width, y: (c.clientY - r.top) * H / r.height };
+    }
+
+    canvas.addEventListener('mousedown', e => { const p = getPos(e); for (let i = 0; i < points.length; i++) { if ((p.x-points[i].X)**2+(p.y-points[i].Y)**2 < 400) { dragging = i; break; } } });
+    canvas.addEventListener('mousemove', e => { if (dragging === null) return; const p = getPos(e); points[dragging].X = p.x; points[dragging].Y = p.y; updateInfo(); draw(); });
+    canvas.addEventListener('mouseup', () => dragging = null);
+    canvas.addEventListener('mouseleave', () => dragging = null);
+    canvas.addEventListener('touchstart', e => { e.preventDefault(); const p = getPos(e); for (let i = 0; i < points.length; i++) { if ((p.x-points[i].X)**2+(p.y-points[i].Y)**2 < 400) { dragging = i; break; } } }, {passive:false});
+    canvas.addEventListener('touchmove', e => { e.preventDefault(); if (dragging === null) return; const p = getPos(e); points[dragging].X = p.x; points[dragging].Y = p.y; updateInfo(); draw(); }, {passive:false});
+    canvas.addEventListener('touchend', () => dragging = null);
+
+    // Right-click to adjust W
+    canvas.addEventListener('contextmenu', e => { e.preventDefault(); const p = getPos(e); for (let i = 0; i < points.length; i++) { if ((p.x-points[i].X)**2+(p.y-points[i].Y)**2 < 400) { points[i].W = Math.max(0.1, points[i].W + (e.shiftKey ? -0.2 : 0.2)); updateInfo(); draw(); } } });
+
+    function updateInfo() {
+        document.getElementById('p1coord').textContent = `P₁: (${points[0].X.toFixed(0)}, ${points[0].Y.toFixed(0)}, ${points[0].W.toFixed(1)}) → (${(points[0].X/points[0].W).toFixed(1)}, ${(points[0].Y/points[0].W).toFixed(1)})`;
+        document.getElementById('p2coord').textContent = `P₂: (${points[1].X.toFixed(0)}, ${points[1].Y.toFixed(0)}, ${points[1].W.toFixed(1)}) → (${(points[1].X/points[1].W).toFixed(1)}, ${(points[1].Y/points[1].W).toFixed(1)})`;
+        document.getElementById('p3coord').textContent = `P₃: (${points[2].X.toFixed(0)}, ${points[2].Y.toFixed(0)}, ${points[2].W.toFixed(1)}) → (${(points[2].X/points[2].W).toFixed(1)}, ${(points[2].Y/points[2].W).toFixed(1)})`;
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+        ctx.strokeStyle = '#1a2332'; ctx.lineWidth = 1;
+        for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+        for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+
+        const showLines = document.getElementById('showLines').checked;
+        const showInf = document.getElementById('showInfinity').checked;
+        const showDual = document.getElementById('showDual').checked;
+
+        // Cartesian plane
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(W, cy); ctx.stroke(); // x-axis
+        ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, H); ctx.stroke(); // y-axis
+
+        // Lines between cartesian points
+        if (showLines) {
+            for (let i = 0; i < 3; i++) {
+                const p = toCartesian(points[i]);
+                if (!p) continue;
+                ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI*2);
+                ctx.fillStyle = points[i].color + '40'; ctx.fill();
+            }
+            // Line through P1 and P2
+            const p1 = toCartesian(points[0]), p2 = toCartesian(points[1]);
+            if (p1 && p2) {
+                const dx = p2.x-p1.x, dy = p2.y-p1.y;
+                const len = Math.sqrt(dx*dx+dy*dy);
+                ctx.beginPath();
+                ctx.moveTo(p1.x-dx/len*300, p1.y-dy/len*300);
+                ctx.lineTo(p2.x+dx/len*300, p2.y+dy/len*300);
+                ctx.strokeStyle = 'rgba(96,165,250,0.3)'; ctx.lineWidth = 1; ctx.setLineDash([5,5]); ctx.stroke(); ctx.setLineDash([]);
+            }
+        }
+
+        // Draw homogeneous points (drawn at their homogeneous coords)
+        for (let i = 0; i < points.length; i++) {
+            const p = points[i];
+            const cart = toCartesian(p);
+
+            // Homogeneous coordinate display
+            ctx.beginPath(); ctx.arc(p.X, p.Y, 9, 0, Math.PI*2);
+            ctx.fillStyle = p.color; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui';
+            ctx.fillText(p.name, p.X + 13, p.Y - 5);
+
+            // Show W value
+            ctx.fillStyle = '#94a3b8'; ctx.font = '10px monospace';
+            ctx.fillText(`W=${p.W.toFixed(1)}`, p.X + 13, p.Y + 10);
+
+            // If W ≠ 1, show the cartesian equivalent
+            if (i < 3 && cart && Math.abs(p.W - 1) > 0.01) {
+                ctx.beginPath(); ctx.arc(cart.x, cart.y, 5, 0, Math.PI*2);
+                ctx.fillStyle = p.color + '80'; ctx.fill();
+                ctx.strokeStyle = p.color; ctx.lineWidth = 1; ctx.setLineDash([3,3]);
+                ctx.beginPath(); ctx.moveTo(p.X, p.Y); ctx.lineTo(cart.x, cart.y);
+                ctx.stroke(); ctx.setLineDash([]);
+            }
+        }
+
+        // Point at infinity
+        if (showInf && points[3].W === 0) {
+            const p = points[3];
+            const angle = Math.atan2(p.Y, p.X);
+            const dist = Math.sqrt(p.X*p.X + p.Y*p.Y);
+            const screenX = cx + Math.cos(angle) * Math.min(dist * 0.5, 180);
+            const screenY = cy + Math.sin(angle) * Math.min(dist * 0.5, 180);
+
+            // Draw ray
+            ctx.beginPath(); ctx.moveTo(cx, cy);
+            ctx.lineTo(screenX + Math.cos(angle)*60, screenY + Math.sin(angle)*60);
+            ctx.strokeStyle = 'rgba(244,114,182,0.4)'; ctx.lineWidth = 1.5; ctx.setLineDash([6,4]); ctx.stroke(); ctx.setLineDash([]);
+
+            // Infinity symbol
+            ctx.beginPath(); ctx.arc(screenX, screenY, 10, 0, Math.PI*2);
+            ctx.fillStyle = '#f472b6'; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 12px system-ui';
+            ctx.fillText('∞', screenX + 13, screenY - 5);
+        }
+
+        // Dual: show line as point and point as line
+        if (showDual) {
+            ctx.fillStyle = '#64748b'; ctx.font = 'bold 11px system-ui';
+            ctx.fillText('Дуальность:', 15, 25);
+            ctx.font = '10px system-ui'; ctx.fillStyle = '#94a3b8';
+            ctx.fillText('Точка (a,b) → прямая y = ax - b', 15, 42);
+            ctx.fillText('Прямая y = ax + b → точка (a, -b)', 15, 56);
+        }
+
+        updateInfo();
+    }
+
+    document.getElementById('randomBtn').onclick = () => {
+        for (let i = 0; i < 3; i++) {
+            points[i].X = 80 + Math.random() * (W - 160);
+            points[i].Y = 80 + Math.random() * (H - 160);
+            points[i].W = 0.5 + Math.random() * 2;
+        }
+        draw();
+    };
+
+    ['showLines', 'showInfinity', 'showDual'].forEach(id => document.getElementById(id).addEventListener('change', draw));
+
+    draw();
+    </script>
+</body>
+</html>
