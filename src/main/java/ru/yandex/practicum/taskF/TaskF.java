@@ -1,12 +1,10 @@
 package ru.yandex.practicum.taskF;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.math.BigDecimal;
-import java.math.BigInteger;
-import java.util.*;
-
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 public class TaskF {
 
@@ -17,9 +15,9 @@ public class TaskF {
     static class Point implements Comparable<Point> {
         long x, y;
 
-        public Point(String x, String y) {
-            this.x = Long.parseLong(x);
-            this.y = Long.parseLong(y);
+        Point(long x, long y) {
+            this.x = x;
+            this.y = y;
         }
 
         @Override
@@ -45,7 +43,6 @@ public class TaskF {
     }
 
     public static void solve() {
-        // sort by x, then by y
         Arrays.sort(points);
 
         List<Point> unique = new ArrayList<>();
@@ -68,9 +65,7 @@ public class TaskF {
 
         List<Point> lower = new ArrayList<>();
         for (int i = 0; i < m; i++) {
-            // curr is inside. thx to ccw
             while (lower.size() >= 2 && cross(lower.get(lower.size() - 2), lower.get(lower.size() - 1), unique.get(i)) <= 0) {
-                // delete prev, which is on line
                 lower.remove(lower.size() - 1);
             }
             lower.add(unique.get(i));
@@ -78,9 +73,7 @@ public class TaskF {
 
         List<Point> upper = new ArrayList<>();
         for (int i = m - 1; i >= 0; i--) {
-            // curr is inside. thx to ccw
             while (upper.size() >= 2 && cross(upper.get(upper.size() - 2), upper.get(upper.size() - 1), unique.get(i)) <= 0) {
-                // save on line
                 upper.remove(upper.size() - 1);
             }
             upper.add(unique.get(i));
@@ -93,53 +86,68 @@ public class TaskF {
             hull.add(upper.get(i));
         }
 
-//        Collections.reverse(hull);
-        int sz = hull.size();
-        for (int i = 1; i <= sz / 2; i++) {
-            Point tmp = hull.get(sz - i);
-            hull.set(sz - i, hull.get(i));
-            hull.set(i, tmp);
+        long area2 = 0;
+        for (int i = 1; i + 1 < hull.size(); i++) {
+            area2 += cross(hull.get(0), hull.get(i), hull.get(i + 1));
         }
-
-        BigDecimal area2 = BigDecimal.ZERO;
-        for (int i = 0; i < hull.size(); i++) {
-            Point a = hull.get(i);
-            Point b = hull.get((i + 1) % hull.size());
-            area2 = area2
-                    .add(BigDecimal.valueOf(a.x).multiply(BigDecimal.valueOf(b.y)))
-                    .subtract(BigDecimal.valueOf(a.y).multiply(BigDecimal.valueOf(b.x)));
-        }
-        area2 = area2.abs();
+        area2 = Math.abs(area2);
 
         StringBuilder sb = new StringBuilder();
         sb.append(hull.size()).append('\n');
-        for (int i = 0; i < hull.size(); i++) {
+        sb.append(hull.get(0).x).append(' ').append(hull.get(0).y).append('\n');
+        for (int i = hull.size() - 1; i >= 1; i--) {
             sb.append(hull.get(i).x).append(' ').append(hull.get(i).y).append('\n');
         }
 
-        // Вывести площадь точно: если 2*Area чётное — целое, иначе — дробь num/2
-        long num2 = area2.longValue();
-        if (num2 % 2 == 0) {
-            sb.append(num2 / 2);
-        } else {
-            sb.append(num2).append("/2");
-        }
+        sb.append(area2 / 2);
+        sb.append(area2 % 2 == 0 ? ".0" : ".5");
 
         System.out.println(sb);
     }
 
     public static void readInput() throws IOException {
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(System.in))) {
-            StringTokenizer st = new StringTokenizer(br.readLine());
-            n = Integer.parseInt(st.nextToken());
-            points = new Point[n];
-
-            for (int i = 0; i < n; i++) {
-                st = new StringTokenizer(br.readLine());
-                Point p = new Point(st.nextToken(), st.nextToken());
-                points[i] = p;
-            }
+        FastScanner in = new FastScanner(System.in);
+        n = (int) in.nextLong();
+        points = new Point[n];
+        for (int i = 0; i < n; i++) {
+            points[i] = new Point(in.nextLong(), in.nextLong());
         }
     }
 
+    static final class FastScanner {
+        private final InputStream in;
+        private final byte[] buffer = new byte[1 << 16];
+        private int pos, size;
+
+        FastScanner(InputStream in) {
+            this.in = in;
+        }
+
+        private int read() throws IOException {
+            if (pos == size) {
+                size = in.read(buffer);
+                pos = 0;
+                if (size < 0) return -1;
+            }
+            return buffer[pos++] & 255;
+        }
+
+        long nextLong() throws IOException {
+            int c;
+            do {
+                c = read();
+                if (c == -1) throw new IOException("Unexpected EOF");
+            } while (c <= ' ');
+
+            boolean negative = c == '-';
+            if (negative) c = read();
+
+            long value = 0;
+            while (c >= '0' && c <= '9') {
+                value = value * 10 + c - '0';
+                c = read();
+            }
+            return negative ? -value : value;
+        }
+    }
 }

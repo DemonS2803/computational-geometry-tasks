@@ -1,12 +1,10 @@
 package ru.yandex.practicum.taskK;
 
-import java.io.BufferedReader;
+import java.io.BufferedInputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Arrays;
-import java.util.StringTokenizer;
 
 public class TaskK {
     private static long[] points;
@@ -71,7 +69,6 @@ public class TaskK {
 
         if (n == 2) {
             return Point.squaredDistance(hull[0], hull[1]);
-//            return hull[0].squaredDistanceTo(hull[1]);
         }
 
         long answer = 0;
@@ -85,7 +82,6 @@ public class TaskK {
 
                 long currentArea = Point.cross(hull[current], hull[currentNext], hull[opposite]);
                 long nextArea = Point.cross(hull[current], hull[currentNext], hull[oppositeNext]);
-//                long nextArea = cross(hull[current], hull[currentNext], hull[oppositeNext]);
 
                 if (nextArea <= currentArea) {
                     break;
@@ -97,11 +93,18 @@ public class TaskK {
             answer = Math.max(answer, Point.squaredDistance(hull[current], hull[opposite]));
             answer = Math.max(answer, Point.squaredDistance(hull[currentNext], hull[opposite]));
 
+            long area = Point.cross(hull[current], hull[currentNext], hull[opposite]);
             int oppositeNext = (opposite + 1) % n;
-            if (Point.cross(hull[current], hull[currentNext], hull[opposite]) ==
-                    Point.cross(hull[current], hull[currentNext], hull[oppositeNext])) {
+            if (Point.cross(hull[current], hull[currentNext], hull[oppositeNext]) == area) {
                 answer = Math.max(answer, Point.squaredDistance(hull[current], hull[oppositeNext]));
                 answer = Math.max(answer, Point.squaredDistance(hull[currentNext], hull[oppositeNext]));
+            }
+
+            // При равной площади противоположная сторона — целое ребро.
+            int oppositePrev = (opposite + n - 1) % n;
+            if (Point.cross(hull[current], hull[currentNext], hull[oppositePrev]) == area) {
+                answer = Math.max(answer, Point.squaredDistance(hull[current], hull[oppositePrev]));
+                answer = Math.max(answer, Point.squaredDistance(hull[currentNext], hull[oppositePrev]));
             }
         }
 
@@ -114,41 +117,19 @@ public class TaskK {
         BigInteger scaledSquaredDistance = BigInteger.valueOf(squaredDistance)
                 .multiply(BigInteger.TEN.pow(2 * scale));
 
-        BigInteger scaledDistance = integerSquareRoot(scaledSquaredDistance);
+        BigInteger scaledDistance = scaledSquaredDistance.sqrt();
 
         return new BigDecimal(scaledDistance, scale).toPlainString();
     }
 
-    private static BigInteger integerSquareRoot(BigInteger value) {
-        if (value.signum() == 0) {
-            return BigInteger.ZERO;
-        }
-
-        BigInteger current = BigInteger.ONE.shiftLeft(
-                (value.bitLength() + 1) / 2);
-
-        while (true) {
-            BigInteger next = current.add(value.divide(current)).shiftRight(1);
-
-            if (next.compareTo(current) >= 0) {
-                return current;
-            }
-
-            current = next;
-        }
-    }
-
     private static void readInput() throws IOException {
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(System.in))) {
-            int n = Integer.parseInt(br.readLine());
-            points = new long[n];
+        FastInput in = new FastInput();
+        int n = (int) in.nextLong();
+        points = new long[n];
 
-            for (int i = 0; i < n; i++) {
-                StringTokenizer st = new StringTokenizer(br.readLine());
-                points[i] = Point.pack(st.nextToken(), st.nextToken());
-            }
+        for (int i = 0; i < n; i++) {
+            points[i] = Point.pack(in.nextLong(), in.nextLong());
         }
-
     }
     private static void printResult() {
         System.out.println(result);
@@ -161,9 +142,8 @@ public class TaskK {
         private Point() {
         }
 
-
-        static long pack(String  x, String  y) {
-            return ((Long.parseLong(x) + OFFSET) << 31) | (Long.parseLong(y) + OFFSET);
+        static long pack(long x, long y) {
+            return ((x + OFFSET) << 31) | (y + OFFSET);
         }
 
         static long x(long point) {
@@ -191,6 +171,27 @@ public class TaskK {
             long dy = y(a) - y(b);
 
             return dx * dx + dy * dy;
+        }
+    }
+
+    private static final class FastInput {
+        private final BufferedInputStream in = new BufferedInputStream(System.in);
+
+        long nextLong() throws IOException {
+            int c;
+            do {
+                c = in.read();
+            } while (c != -1 && c <= ' ');
+
+            boolean negative = c == '-';
+            if (negative) c = in.read();
+
+            long value = 0;
+            while (c >= '0' && c <= '9') {
+                value = value * 10 + (c - '0');
+                c = in.read();
+            }
+            return negative ? -value : value;
         }
     }
 

@@ -6,17 +6,15 @@ import java.util.*;
 public class TaskH {
 
     private static final int OFF = 10000;
-    private static final int SIZE = 20001;   // x + OFF
+    private static final int SIZE = 20001;
 
-    private int currentX;                    // текущая позиция заметающей прямой
-
-    // ------------------------------------------------------------- отрезок
+    private int currentX;
 
     private static final class Seg {
         final int x1, y1, x2, y2, id;
-        final boolean probe;                 // «пробник» для запросов ceiling
-        final long den;                      // x2 - x1 > 0
-        final long num0;                     // y1*den - (y2-y1)*x1
+        final boolean probe;
+        final long den;
+        final long num0;
 
         Seg(int x1, int y1, int x2, int y2, int id) {
             this.x1 = x1; this.y1 = y1; this.x2 = x2; this.y2 = y2;
@@ -34,7 +32,7 @@ public class TaskH {
             this.num0 = probeY;
         }
 
-        long num(int x) {                    // y(x) = num(x) / den
+        long num(int x) {
             return probe ? num0 : num0 + (long) (y2 - y1) * x;
         }
     }
@@ -44,10 +42,8 @@ public class TaskH {
         long r = b.num(currentX) * a.den;
         if (l != r) return l < r ? -1 : 1;
         if (a.probe || b.probe) return 0;
-        return Integer.compare(a.id, b.id);   // ничьи бывают только при пересечении
+        return Integer.compare(a.id, b.id);
     }
-
-    // ------------------------------------------------ геометрия (точно)
 
     private static long cross(long ax, long ay, long bx, long by, long cx, long cy) {
         return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
@@ -74,8 +70,6 @@ public class TaskH {
         if (d4 == 0 && onSegment(a.x1, a.y1, a.x2, a.y2, b.x2, b.y2)) return true;
         return false;
     }
-
-    // ------------------------------------------------------------ ввод
 
     private static final class FastReader {
         private final InputStream in;
@@ -104,8 +98,6 @@ public class TaskH {
         }
     }
 
-    // ------------------------------------------------------------ решение
-
     @SuppressWarnings("unchecked")
     public void solve() throws IOException {
         FastReader in = new FastReader(System.in);
@@ -123,13 +115,13 @@ public class TaskH {
             int x1 = in.nextInt(), y1 = in.nextInt();
             int x2 = in.nextInt(), y2 = in.nextInt();
 
-            if (x1 == x2) {                       // вертикаль или точка
+            if (x1 == x2) {
                 vLo[i] = Math.min(y1, y2);
                 vHi[i] = Math.max(y1, y2);
                 int b = x1 + OFF;
                 if (vertAt[b] == null) vertAt[b] = new ArrayList<>();
                 vertAt[b].add(i);
-            } else {                              // обычный отрезок
+            } else {
                 if (x1 > x2) {
                     int t = x1; x1 = x2; x2 = t;
                     t = y1; y1 = y2; y2 = t;
@@ -150,7 +142,6 @@ public class TaskH {
         for (int x = -OFF; x <= OFF; x++) {
             currentX = x;
 
-            // 1) вставляем начинающиеся здесь
             List<Integer> st = startAt[x + OFF];
             if (st != null) {
                 for (int id : st) {
@@ -163,12 +154,10 @@ public class TaskH {
                 }
             }
 
-            // 2) вертикали при данном x
             List<Integer> vt = vertAt[x + OFF];
             if (vt != null) {
                 int k = vt.size();
 
-                // вертикаль vs вертикаль — перекрытие диапазонов y
                 if (k > 1) {
                     Integer[] ord = vt.toArray(new Integer[0]);
                     Arrays.sort(ord, (a, b) -> Integer.compare(vLo[a], vLo[b]));
@@ -180,7 +169,6 @@ public class TaskH {
                     }
                 }
 
-                // вертикаль vs активные отрезки: первый с y(x) >= vLo
                 for (int id : vt) {
                     Seg cand = active.ceiling(new Seg(vLo[id]));
                     if (cand != null && cand.num(x) <= (long) vHi[id] * cand.den) {
@@ -190,7 +178,6 @@ public class TaskH {
                 }
             }
 
-            // 3) удаляем заканчивающиеся здесь, проверяя новых соседей
             List<Integer> en = endAt[x + OFF];
             if (en != null) {
                 for (int id : en) {
